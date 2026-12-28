@@ -1,0 +1,25 @@
+# Dependencies and build output
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Blender backups
+*.blend1
+*.blend2
+
+# Python
+__pycache__/
+
+# Local settings and secrets
+.env
+.env.*
+!.env.example
+*.local
+
+# Editors, OS, logs
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+*.log
