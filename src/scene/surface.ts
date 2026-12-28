@@ -64,11 +64,13 @@ environment = swap(
 );
 environment = swap(environment, 'return envMapColor.rgb * envMapIntensity;', 'return envMapColor.rgb * envMapIntensity * skyTint(reflectVec);');
 
-const SHADE = /* glsl */ `#include <aomap_fragment>
+const shading = (overhead: number) => /* glsl */ `#include <aomap_fragment>
   {
-    float open = openness(worldSpot(), transformNormalByInverseViewMatrix(geometryNormal, viewMatrix));
-    reflectedLight.indirectDiffuse *= open;
-    reflectedLight.indirectSpecular *= open;
+    vec3 facing = transformNormalByInverseViewMatrix(geometryNormal, viewMatrix);
+    float open = openness(worldSpot(), facing);
+    float ambient = open * mix(1.0, ${overhead.toFixed(2)}, max(facing.y, 0.0));
+    reflectedLight.indirectDiffuse *= ambient;
+    reflectedLight.indirectSpecular *= ambient;
     reflectedLight.directDiffuse *= mix(1.0, open, 0.5);
     reflectedLight.directSpecular *= open * open;
     #ifdef USE_CLEARCOAT
@@ -82,14 +84,17 @@ const SHADE = /* glsl */ `#include <aomap_fragment>
 
 type Patch = (shader: WebGLProgramParametersWithUniforms) => void;
 
-/** Adds the shared shading to a material. `key` must name the patch, if there is one. */
-export function surface<M extends MeshStandardMaterial>(m: M, { shade = true, key = '', patch }: { shade?: boolean; key?: string; patch?: Patch } = {}): M {
+/**
+ * Adds the shared shading to a material. `key` must name the patch, if there is one.
+ * `overhead` holds back the light from straight above, for pale parts that face the sky.
+ */
+export function surface<M extends MeshStandardMaterial>(m: M, { shade = true, overhead = 1, key = '', patch }: { shade?: boolean; overhead?: number; key?: string; patch?: Patch } = {}): M {
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, air);
     shader.fragmentShader = shader.fragmentShader.replace('#include <envmap_physical_pars_fragment>', HEAD + environment);
-    if (shade) shader.fragmentShader = shader.fragmentShader.replace('#include <aomap_fragment>', SHADE);
+    if (shade) shader.fragmentShader = shader.fragmentShader.replace('#include <aomap_fragment>', shading(overhead));
     patch?.(shader);
   };
-  m.customProgramCacheKey = () => `${shade}/${key}`;
+  m.customProgramCacheKey = () => `${shade}/${overhead}/${key}`;
   return m;
 }

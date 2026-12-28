@@ -116,11 +116,13 @@ export function makeMaterials() {
     /** The panel that closes the fridge opening; it fades when the fridge goes in. */
     Cover: surface(new MeshPhysicalMaterial({ ...painted, transparent: true })),
     Fabric: fabric(),
-    Slat: surface(new MeshStandardMaterial({ color: '#c4c5c0', roughness: 0.4, metalness: 0.3 })),
+// Vertex colours in the model darken the joints between slats and the recesses of the lids.
+    Slat: surface(new MeshStandardMaterial({ color: '#b2b7ba', roughness: 0.5, metalness: 0.15, vertexColors: true }), { overhead: 0.4 }),
     Fridge_Liner: surface(new MeshStandardMaterial({ color: '#aab4b8', roughness: 0.45 })),
     Fridge_LED: new MeshBasicMaterial({ color: '#f4fbff' }),
     Fridge_Glass: glass(),
     Can_Red: surface(new MeshPhysicalMaterial({ color: '#c81603', roughness: 0.3, metalness: 0.45, clearcoat: 0.6, clearcoatRoughness: 0.15 })),
+    Can_Lid: surface(new MeshStandardMaterial({ color: '#d3d6da', roughness: 0.27, metalness: 0.85, vertexColors: true })),
     Aluminium: surface(new MeshStandardMaterial({ color: '#c9ccd0', roughness: 0.32, metalness: 0.9 })),
     Screen_Body: surface(new MeshStandardMaterial({ color: '#121316', roughness: 0.4, metalness: 0.2, transparent: true })),
     Screen_Display: new MeshBasicMaterial({ color: '#ffffff', toneMapped: false, transparent: true }),

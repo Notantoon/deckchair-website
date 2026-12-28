@@ -58,6 +58,7 @@ MAT = {
     "led": material("Fridge_LED", (1, 1, 1), 0.5, emit=(1, 1, 1)),
     "glass": material("Fridge_Glass", (0.6, 0.7, 0.72), 0.05, alpha=0.2),
     "can": material("Can_Red", (0.8, 0.014, 0.0), 0.32, 0.25),
+    "lid": material("Can_Lid", (0.75, 0.76, 0.78), 0.3, 1.0),
     "alu": material("Aluminium", (0.75, 0.76, 0.78), 0.3, 1.0),
     "screen": material("Screen_Body", (0.006, 0.006, 0.007), 0.4),
     "display": material("Screen_Display", (0.0, 0.0, 0.0), 0.2),
@@ -125,6 +126,20 @@ def add_cylinder(bm, a, b, r, r2=None, segments=16, mat=0):
     for f in {f for v in verts for f in v.link_faces}:
         f.material_index = mat
     return verts
+
+
+def shaded_bmesh():
+    """A mesh with a vertex colour layer, which has to exist before its vertices do."""
+    bm = bmesh.new()
+    bm.verts.layers.float_color.new("Shade")
+    return bm
+
+
+def shade(bm, verts, value):
+    """Bake how much light reaches these vertices, as a vertex colour."""
+    layer = bm.verts.layers.float_color["Shade"]
+    for v in verts:
+        v[layer] = (value, value, value, 1)
 
 
 def world_bmesh(name):
@@ -352,27 +367,89 @@ per_row = round((up_hi.x - up_lo.x) / (2 * radius))
 pitch = (up_hi.x - up_lo.x - 2 * radius) / max(per_row - 1, 1)
 
 R, L = radius * 0.97, length
-profile = [  # (radius, distance from the lid end, material)
-    (0.0, 0.018, 1), (R * 0.74, 0.018, 1), (R * 0.78, 0.006, 1), (R * 0.80, 0.0, 1), (R * 0.86, 0.0, 1),
-    (R * 0.87, 0.008, 1), (R * 0.84, 0.014, 0), (R, 0.052, 0), (R, L - 0.026, 0), (R * 0.80, L, 1), (0.0, L, 1)]
-bm = bmesh.new()
-SEG = 22
-loops = []
-for r, d, _ in profile:
-    if r == 0:
-        loops.append([bm.verts.new((0, d, 0))])
-    else:
-        loops.append([bm.verts.new((r * math.cos(2 * math.pi * i / SEG), d, r * math.sin(2 * math.pi * i / SEG)))
-                      for i in range(SEG)])
+MM = 0.001 / SCALE
+SEG = 32
+PANEL = 5.0 * MM  # how deep the flat of the lid sits below its rim
+# From the middle of the lid outwards, then down the side to the far end:
+# (radius, distance from the lid end, material, baked light)
+profile = [
+    (0.0, PANEL - 0.5 * MM, 1, 1.0), (R * 0.36, PANEL - 0.35 * MM, 1, 1.0), (R * 0.655, PANEL, 1, 0.92),
+    (R * 0.685, PANEL + 0.6 * MM, 1, 0.66), (R * 0.705, PANEL + 2.4 * MM, 1, 0.30), (R * 0.735, PANEL + 2.6 * MM, 1, 0.26),
+    (R * 0.765, PANEL + 1.2 * MM, 1, 0.42), (R * 0.808, 0.7 * MM, 1, 0.90), (R * 0.825, 0.0, 1, 1.0),
+    (R * 0.855, 0.0, 1, 1.0), (R * 0.872, 0.8 * MM, 1, 1.0), (R * 0.868, 2.8 * MM, 1, 0.75), (R * 0.835, 3.8 * MM, 1, 0.35),
+    (R * 0.84, 5.6 * MM, 0, 1.0), (R * 0.93, 13.0 * MM, 0, 1.0), (R * 0.985, 18.0 * MM, 0, 1.0), (R, 22.0 * MM, 0, 1.0),
+    (R, L - 10 * MM, 0, 1.0), (R * 0.80, L, 1, 1.0), (0.0, L, 1, 1.0)]
+bm = shaded_bmesh()
+
+
+def ring(rx, rz, y, cz=0.0, light=1.0, count=SEG, power=2.0):
+    """A closed loop parallel to the lid; a higher power squares it off."""
+    loop = []
+    for i in range(count):
+        c, s_ = math.cos(2 * math.pi * i / count), math.sin(2 * math.pi * i / count)
+        x = rx * math.copysign(abs(c) ** (2 / power), c)
+        z = cz + rz * math.copysign(abs(s_) ** (2 / power), s_)
+        loop.append(bm.verts.new((x, y, z)))
+    shade(bm, loop, light)
+    return loop
+
+
+def skin(a, b, mat):
+    """Faces between two loops, or between a loop and its centre point."""
+    big = max(len(a), len(b))
+    faces = []
+    for i in range(big):
+        k = (i + 1) % big
+        vs = [a[0], b[i], b[k]] if len(a) == 1 else [a[i], a[k], b[0]] if len(b) == 1 else [a[i], a[k], b[k], b[i]]
+        faces.append(bm.faces.new(vs))
+        faces[-1].material_index = mat
+    return faces
+
+
+def point(y, z, light=1.0):
+    v = bm.verts.new((0, y, z))
+    shade(bm, [v], light)
+    return [v]
+
+
+loops = [point(d, 0, light) if r_ == 0 else ring(r_, r_, d, light=light) for r_, d, _, light in profile]
 for k in range(len(profile) - 1):
-    a, b = loops[k], loops[k + 1]
-    for i in range(SEG):
-        j = (i + 1) % SEG
-        vs = [a[0], b[i], b[j]] if len(a) == 1 else [a[i], a[j], b[0]] if len(b) == 1 else [a[i], a[j], b[j], b[i]]
-        bm.faces.new(vs).material_index = 0 if profile[k][2] == 0 and profile[k + 1][2] == 0 or k == 8 else 1
-add_box(bm, (-0.011, 0.008, -0.004), (0.011, 0.014, 0.036), mat=1)
+    skin(loops[k], loops[k + 1], 0 if profile[k][2] == 0 and profile[k + 1][2] == 0 else 1)
 bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-can = new_object("Can_01", bm, ["can", "alu"], fridge, smooth=50)
+
+
+def patch(steps, mat=1):
+    """Relief laid on the lid: loops from the outside in, closed in the middle."""
+    faces = []
+    for a, b in zip(steps, steps[1:]):
+        faces += skin(a, b, mat)
+    # Everything on the lid looks out of the fridge.
+    for f in faces:
+        f.normal_update()
+    if sum(f.normal.y * f.calc_area() for f in faces) > 0:
+        bmesh.ops.reverse_faces(bm, faces=faces)
+
+
+TOP = PANEL - 0.6 * MM  # just clear of the flat of the lid
+# The pour opening: a pressed bead around a slightly sunken tongue.
+mz = -R * 0.34
+patch([ring(R * w, R * h, TOP - up * MM, mz, light, 24)
+       for w, h, up, light in ((0.345, 0.265, 0.0, 0.95), (0.32, 0.24, 0.55, 1.0), (0.295, 0.215, 0.5, 0.9),
+                               (0.27, 0.19, 0.08, 0.34), (0.22, 0.15, 0.05, 0.62))] + [point(TOP - 0.05 * MM, mz, 0.72)])
+# The shadow under the ring-pull, fading out into the lid.
+tz = R * 0.17
+patch([ring(R * w, R * h, TOP - 0.12 * MM, tz, light, 24, 2.6)
+       for w, h, light in ((0.33, 0.47, 0.95), (0.25, 0.39, 0.32))] + [point(TOP - 0.12 * MM, tz, 0.22)])
+# The ring-pull: a plate with a finger hole, rounded over at both edges.
+hz, low, high = tz + R * 0.12, TOP - 0.9 * MM, TOP - 2.3 * MM
+tab = [ring(R * 0.225, R * 0.37, low, tz, 0.45, 24, 2.6), ring(R * 0.235, R * 0.38, (low + high) / 2, tz, 0.8, 24, 2.6),
+       ring(R * 0.205, R * 0.35, high, tz, 1.0, 24, 2.6), ring(R * 0.150, R * 0.190, high, hz, 1.0, 24, 2.3),
+       ring(R * 0.125, R * 0.165, high + 0.5 * MM, hz, 0.7, 24, 2.3), ring(R * 0.130, R * 0.170, low, hz, 0.3, 24, 2.3)]
+patch(tab)
+# The rivet that holds it.
+patch([ring(R * w, R * w, high - up * MM, -R * 0.10, light, 12)
+       for w, up, light in ((0.085, 0.0, 0.5), (0.075, 0.55, 0.95), (0.045, 0.75, 1.0))] + [point(high - 0.8 * MM, -R * 0.10)])
+can = new_object("Can_01", bm, ["can", "lid"], fridge, smooth=42)
 n = 0
 for lo, hi in ((up_lo, up_hi), (low_lo, low_hi)):
     for i in range(per_row):
@@ -524,17 +601,22 @@ print("[model] backrest angle", round(math.degrees(math.asin(abs(along.z))), 1))
 slat_src = SOURCE[ROOF]
 sc = slat_src.matrix_world.to_scale()
 half_chord, half_thick, half_len = abs(sc.x), abs(sc.z), abs(sc.y)
-k = 0.344  # chamfer ratio of the source slat
-prof = [(-1, -k), (-k, -1), (k, -1), (1, -k), (1, k), (k, 1), (-k, 1), (-1, k)]
-bm = bmesh.new()
-ends = [[bm.verts.new((x * half_chord * 0.985, y * half_len, z * half_thick)) for x, z in prof] for y in (-1, 1)]
-for i in range(8):
-    j = (i + 1) % 8
+# Each slat is bowed on both faces and tapers to a joint, like a real roller
+# shutter, so light falls off across it. The joints are baked darker.
+bow = [i / 5 for i in range(-5, 6)]
+prof = [(x, 0.95 - 0.72 * x * x) for x in bow] + [(x, -0.95 + 0.72 * x * x) for x in reversed(bow)]
+bm = shaded_bmesh()
+ends = [[bm.verts.new((x * half_chord * 0.995, y * half_len, z * half_thick)) for x, z in prof] for y in (-1, 1)]
+for end in ends:
+    for v, (x, _) in zip(end, prof):
+        shade(bm, [v], 1 - 0.62 * abs(x) ** 5)
+for i in range(len(prof)):
+    j = (i + 1) % len(prof)
     bm.faces.new((ends[0][i], ends[0][j], ends[1][j], ends[1][i]))
 bm.faces.new(ends[0])
 bm.faces.new(ends[1])
 bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-new_object("Slat", bm, ["slat"], root, smooth=60)
+new_object("Slat", bm, ["slat"], root, smooth=40)
 
 
 def segment(name):
@@ -595,7 +677,9 @@ bpy.context.view_layer.update()
 
 OUT.parent.mkdir(parents=True, exist_ok=True)
 bpy.ops.export_scene.gltf(filepath=str(OUT), export_format="GLB", export_apply=True, export_extras=True,
-                          export_yup=True, export_animations=False)
+                          export_yup=True, export_animations=False,
+                          # By name: anything else also writes a blank layer, which three.js would read first.
+                          export_vertex_color="NAME", export_vertex_color_name="Shade", export_all_vertex_colors=False)
 deps = bpy.context.evaluated_depsgraph_get()
 tris = {o.name: sum(len(p.vertices) - 2 for p in o.evaluated_get(deps).data.polygons)
         for o in OUTPUT.objects if o.type == "MESH"}
