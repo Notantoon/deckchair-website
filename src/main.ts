@@ -6,11 +6,15 @@ import { at, poseAt, SECTIONS, type Pose } from './story';
 import { setupConfigurator } from './ui/configurator';
 import { setupRemote } from './ui/remote';
 
+declare const __MODEL_BYTES__: number;
+
 const $ = <T extends Element = HTMLElement>(q: string) => document.querySelector<T>(q)!;
 const body = document.body;
 const sky = $('#sky');
 const clock = $('#clock');
 const canvas = $<HTMLCanvasElement>('#stage');
+const loader = $('#loader');
+const themeColor = $<HTMLMetaElement>('meta[name="theme-color"]');
 const panel = $('#panel');
 const sections = SECTIONS.map((id) => document.getElementById(id)!);
 const shows = sections.map((s) => [...s.querySelectorAll<HTMLElement>('.pin')]);
@@ -23,8 +27,11 @@ const EVERYTHING: Config = { shutter: true, mist: true, fridge: true, heat: true
 
 let marks: { start: number; end: number }[] = [];
 let specsTop = Infinity;
+/** On portrait screens the chair stays pinned above the options. */
+const stacked = matchMedia('(max-aspect-ratio: 95/100)');
 function measure() {
-  const vh = innerHeight;
+  // The pins are sized in svh, so unlike innerHeight they ignore a collapsing address bar.
+  const vh = shows[0][0].offsetHeight;
   marks = sections.map((s) => {
     const start = s.offsetTop;
     return { start, end: Math.max(start + 1, start + s.offsetHeight - vh) };
@@ -127,7 +134,9 @@ function updatePage(u: number) {
       if (el.dataset.show === v) continue;
       el.dataset.show = v;
       el.style.setProperty('--show', v);
-      el.style.visibility = v === '0.000' ? 'hidden' : '';
+      // Unseen copy stays available to screen readers, but not to the mouse.
+      el.classList.toggle('off', v === '0.000');
+      el.classList.toggle('leaving', u > 2 * n + 1);
     }
   });
   configuring = u > at('configure') - 0.5;
@@ -150,13 +159,14 @@ async function start() {
   try {
     stage = new Stage(canvas);
     await Promise.all([
-      stage.load('./models/deckchair-web.glb'),
+      stage.load('./models/deckchair-web.glb', (bytes) => loader.style.setProperty('--loaded', String(clamp(bytes / __MODEL_BYTES__)))),
       document.fonts.load('600 20px "Archivo Variable"', 'Méridienne').catch(() => null),
     ]);
   } catch (error) {
     // No WebGL, or the model did not arrive: the page still works as text and a picture.
     console.warn('3D view unavailable', error);
     document.documentElement.classList.add('no-3d');
+    loader.remove();
     const img = new Image();
     img.src = './poster.jpg';
     img.alt = 'The Méridienne lounger';
@@ -175,6 +185,8 @@ async function start() {
   let first = true;
   let css = '';
   let resting = false;
+  let isDocked = false;
+  let isParting = false;
   let lastRequest = '';
 
   const frame = (t: number) => {
@@ -184,10 +196,14 @@ async function start() {
     const y = scrollY;
     const u = timeline(y);
     updatePage(u);
+    const docked = stacked.matches && y >= marks[marks.length - 1].start - 1;
+    if (docked !== isDocked) body.classList.toggle('docked', (isDocked = docked));
+    const parting = docked && y > specsTop - innerHeight * 0.52;
+    if (parting !== isParting) body.classList.toggle('parting', (isParting = parting));
     if (y > specsTop && !first) return; // the chair is fully covered
 
     // Nothing asked for and nothing left to settle: let the device rest.
-    const request = JSON.stringify([y, orbit.toSpin, orbit.toTilt, orbit.night, config, live, stage.size]);
+    const request = JSON.stringify([y, orbit.toSpin, orbit.toTilt, orbit.night, config, live, stage.size, stage.version]);
     if (resting && request === lastRequest) return;
     lastRequest = request;
     // With reduced motion, each section is one still view.
@@ -203,7 +219,10 @@ async function start() {
     if (configuring) {
       Object.assign(pose, { shutter: 0.72, mist: 0.6, heat: 0.9, door: 0, screen: 1 });
       if (orbit.night) pose.hour = 22.5;
-      if (!stage.narrow) {
+      if (stage.narrow) {
+        // The pinned view is short, so on wider tablets its height sets the distance.
+        pose.dist *= Math.max(1, (2.2 * innerWidth) / innerHeight / (0.86 * pose.narrow));
+      } else {
         // Centre the chair in whatever width the options panel leaves free.
         const taken = panel.offsetWidth / innerWidth;
         pose.ox = -taken / 2;
@@ -213,6 +232,7 @@ async function start() {
       orbit.toSpin = Math.round(orbit.toSpin / 360) * 360;
       orbit.toTilt = 0;
     }
+    if (u > 0.3) stage.entrance = 1; // the reader is already on the way
     const rate = calm.matches ? 1e3 : 7;
     orbit.spin = damp(orbit.spin, orbit.toSpin, rate, dt);
     orbit.tilt = damp(orbit.tilt, orbit.toTilt, rate, dt);
@@ -221,10 +241,13 @@ async function start() {
     resting = settled && Math.abs(orbit.spin - orbit.toSpin) + Math.abs(orbit.tilt - orbit.toTilt) < 0.01;
     if (stage.sky.css !== css) sky.style.background = css = stage.sky.css;
     showTime(stage.now.hour);
+    if (resting) themeColor.content = body.classList.contains('solid') ? '#f2f2ee' : stage.sky.top;
     remote.place(stage, stage.now.held > 0.96 && onRemote);
     if (first) {
       first = false;
+      if (u < 0.5 && !calm.matches) stage.enter();
       body.classList.add('ready');
+      setTimeout(() => loader.remove(), 800);
     }
   };
   const resize = () => {

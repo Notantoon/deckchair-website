@@ -1,4 +1,7 @@
 import { ADDONS, config, euros, MOUNTS, TOGGLES, total, type Mount, type Toggle } from '../config';
+import { lerp, ramp } from '../math';
+
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
 interface Hooks {
   onChange(part: Toggle | 'mount'): void;
@@ -25,7 +28,7 @@ const mount = /* html */ `
 export function setupConfigurator(hooks: Hooks) {
   const form = document.querySelector<HTMLFormElement>('#panel')!;
   const sum = document.querySelector<HTMLOutputElement>('#total')!;
-  const mountNote = '#mount-price';
+  const ticker = document.querySelector<HTMLElement>('#sum')!;
   const add = document.querySelector<HTMLButtonElement>('#add')!;
   const note = document.querySelector<HTMLElement>('#note')!;
   const idle = note.textContent!;
@@ -35,9 +38,25 @@ export function setupConfigurator(hooks: Hooks) {
   for (const id of TOGGLES) input(id).checked = config[id];
   (form.elements.namedItem('mount') as RadioNodeList).value = config.mount;
 
+  // The price counts to its new value; screen readers get the final one at once.
+  let shown = total(config);
+  let counting = 0;
+  const count = (to: number) => {
+    cancelAnimationFrame(counting);
+    const from = shown, begin = performance.now();
+    const tick = (t: number) => {
+      const k = calm.matches ? 1 : ramp(0, 420, t - begin);
+      shown = Math.round(lerp(from, to, k));
+      ticker.textContent = euros(shown);
+      if (k < 1) counting = requestAnimationFrame(tick);
+    };
+    tick(begin);
+    if (from !== to || calm.matches) counting = requestAnimationFrame(tick);
+  };
   const show = () => {
     sum.value = euros(total(config));
-    form.querySelector(mountNote)!.textContent = config.mount === 'none' ? '' : euros(MOUNTS[config.mount].price);
+    count(total(config));
+    form.querySelector('#mount-price')!.textContent = config.mount === 'none' ? '' : euros(MOUNTS[config.mount].price);
   };
   show();
 

@@ -47,4 +47,6 @@ The remote is modelled in code, in `src/scene/remote.ts`.
 | Camera moves and timing | `src/story.ts` |
 | Sky and light through the day | `src/scene/sky.ts` |
 | Materials and the heat glow | `src/scene/materials.ts` |
+| Reflections and corner shading, shared by all finishes | `src/scene/surface.ts` |
+| Address used by link previews | `og:url` and `og:image` in `index.html` |
 | Colours, type and layout | `src/style.css` |

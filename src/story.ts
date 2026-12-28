@@ -57,14 +57,14 @@ const KEYS: [number, Partial<Pose>][] = [
   [at('fridge') + 1, { az: 94, pol: 79, dist: 2.7, tx: 0.76, ty: 0.36, hour: 17, door: 1, screen: 0 }],
 
   // Starts as an onlooker, ends in the seat.
-  [at('watch'), { az: 138, pol: 78, dist: 5.2, tx: 0.2, ty: 0.78, tz: 0, ox: 0.18, oy: -0.14, narrow: 1.02, hour: 19.3, shutter: 0, door: 0, screen: 0 }],
+  [at('watch'), { az: 138, pol: 78, dist: 5.7, tx: 0.2, ty: 0.78, tz: 0, ox: 0.21, oy: -0.14, narrow: 1.02, hour: 19.3, shutter: 0, door: 0, screen: 0 }],
   [at('watch') + 0.25, { screen: 0 }],
   [at('watch') + 0.65, { screen: 1 }],
   [at('watch') + 1, { az: 171, pol: 82, dist: 1.5, tx: 0.3, ty: 0.92, narrow: 0.92, hour: 20, shutter: 0, screen: 1, heat: 0 }],
 
-  [at('warm'), { az: 70, pol: 64, dist: 5.4, tx: -0.05, ty: 0.6, tz: 0, ox: -0.17, oy: -0.14, narrow: 1.02, hour: 22.3, shutter: 0.55, heat: 0 }],
+  [at('warm'), { az: 70, pol: 64, dist: 5.7, tx: -0.05, ty: 0.6, tz: 0, ox: -0.195, oy: -0.14, narrow: 1.02, hour: 22.3, shutter: 0.55, heat: 0 }],
   [at('warm') + 0.7, { heat: 1 }],
-  [at('warm') + 1, { az: 48, pol: 60, dist: 4.8, narrow: 1.12, hour: 23, heat: 1, held: 0 }],
+  [at('warm') + 1, { az: 48, pol: 60, dist: 5.15, narrow: 1.12, hour: 23, heat: 1, held: 0 }],
 
   [at('remote'), { az: 56, pol: 79, dist: 6.7, tx: 0, ty: 0.74, ox: 0.02, oy: 0.0, narrow: 0.86, hour: 29.2, held: 1 }],
   [at('remote') + 1, { az: 50, hour: 29.7, shutter: 0.55, mist: 0, heat: 1, held: 1 }],

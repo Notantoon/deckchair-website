@@ -1,4 +1,5 @@
-import { Color, DataTexture, LinearMipmapLinearFilter, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, RepeatWrapping, RGBAFormat, Vector2, type Material } from 'three';
+import { CanvasTexture, Color, DataTexture, LinearMipmapLinearFilter, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, RepeatWrapping, RGBAFormat, ShaderChunk, SRGBColorSpace, Vector2, type Material } from 'three';
+import { surface } from './surface';
 
 /** A tileable plain weave, eight threads each way, as a normal map. */
 function weave(size = 128, threads = 8) {
@@ -29,15 +30,38 @@ function weave(size = 128, threads = 8) {
   return tex;
 }
 
+/** Yarns of slightly different greys, as in a heathered outdoor cloth. */
+function heather(size = 512) {
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#dcdcdc';
+  g.fillRect(0, 0, size, size);
+  for (let i = 0; i < 9000; i++) {
+    const v = Math.random() < 0.5 ? 255 : 150;
+    g.fillStyle = `rgb(${v} ${v} ${v} / ${0.08 + Math.random() * 0.24})`;
+    const long = 10 + Math.random() * 46, x = Math.random() * size, y = Math.random() * size;
+    const [w, h] = i % 2 ? [long, 1.6] : [1.6, long];
+    // Drawn again across the edges, so that the pattern tiles.
+    for (const ox of [0, -size]) for (const oy of [0, -size]) g.fillRect(x + ox, y + oy, w, h);
+  }
+  const tex = new CanvasTexture(c);
+  tex.colorSpace = SRGBColorSpace;
+  tex.wrapS = tex.wrapT = RepeatWrapping;
+  tex.anisotropy = 8;
+  tex.repeat.set(2.6, 2.6);
+  return tex;
+}
+
 /** Shared by both cushions, so one value warms the whole mattress. */
 export const heat = { value: 0 };
 
 function fabric() {
   const m = new MeshPhysicalMaterial({
-    color: '#2a2e35', roughness: 0.95, sheen: 0.3, sheenColor: new Color('#6f7b8a'), sheenRoughness: 0.6,
+    color: '#30353d', map: heather(), roughness: 0.95, sheen: 0.3, sheenColor: new Color('#6f7b8a'), sheenRoughness: 0.6,
     normalMap: weave(), normalScale: new Vector2(0.75, 0.75),
   });
-  m.onBeforeCompile = (shader) => {
+  return surface(m, { key: 'fabric', patch(shader) {
     shader.uniforms.uHeat = heat;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vCloth;')
@@ -54,6 +78,12 @@ function fabric() {
           float mid = p.x > 0.0 ? (2.0 * floor(p.y / (2.0 * gap)) + 1.0) * gap : 2.0 * floor(p.y / (2.0 * gap) + 0.5) * gap;
           return abs(length(vec2(abs(p.x) - half_l, p.y - mid)) - gap * 0.5);
         }`)
+      // Threads thinner than a pixel would shimmer, so the weave fades out with distance.
+      .replace('#include <normal_fragment_maps>', ShaderChunk.normal_fragment_maps.replace(
+        'mapN.xy *= normalScale;',
+        `vec2 thread = fwidth(vNormalMapUv);
+         mapN.xy *= normalScale * smoothstep(0.075, 0.03, max(thread.x, thread.y));`,
+      ))
       .replace('#include <emissivemap_fragment>', /* glsl */ `#include <emissivemap_fragment>
         if (uHeat > 0.001) {
           float d = coil(vCloth);
@@ -66,25 +96,34 @@ function fabric() {
           vec3 ember = mix(vec3(0.50, 0.040, 0.008), vec3(0.95, 0.20, 0.035), wire * uHeat);
           totalEmissiveRadiance += ember * (0.16 + halo * 0.34 + wire * 0.26) * inside * soak * uHeat;
         }`);
-  };
-  return m;
+  } });
+}
+
+/** Clear glass: see-through where it is dark, solid where it catches a light. */
+function glass() {
+  const m = new MeshPhysicalMaterial({ color: '#0d1214', roughness: 0.03, transparent: true, opacity: 0.08, premultipliedAlpha: true, envMapIntensity: 1.3 });
+  return surface(m, { shade: false, key: 'glass', patch(shader) {
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <opaque_fragment>', 'gl_FragColor = vec4(totalDiffuse * opacity + totalSpecular, clamp(opacity + luminance(totalSpecular) * 0.7, 0.0, 1.0));')
+      .replace('#include <premultiplied_alpha_fragment>', '');
+  } });
 }
 
 export function makeMaterials() {
-  const frame = new MeshPhysicalMaterial({ color: '#1c1e22', roughness: 0.5, metalness: 0.25, clearcoat: 0.22, clearcoatRoughness: 0.45 });
-  const all = {
-    Frame: frame,
+  const painted = { color: '#23262b', roughness: 0.46, metalness: 0.2, clearcoat: 0.35, clearcoatRoughness: 0.38 };
+  return {
+    Frame: surface(new MeshPhysicalMaterial(painted)),
+    /** The panel that closes the fridge opening; it fades when the fridge goes in. */
+    Cover: surface(new MeshPhysicalMaterial({ ...painted, transparent: true })),
     Fabric: fabric(),
-    Slat: new MeshStandardMaterial({ color: '#dddcd6', roughness: 0.42, metalness: 0.25 }),
-    Fridge_Liner: new MeshStandardMaterial({ color: '#9da8ad', roughness: 0.5 }),
+    Slat: surface(new MeshStandardMaterial({ color: '#c4c5c0', roughness: 0.4, metalness: 0.3 })),
+    Fridge_Liner: surface(new MeshStandardMaterial({ color: '#aab4b8', roughness: 0.45 })),
     Fridge_LED: new MeshBasicMaterial({ color: '#f4fbff' }),
-    Fridge_Glass: new MeshPhysicalMaterial({ color: '#0d1214', roughness: 0.04, metalness: 0, transparent: true, opacity: 0.07, envMapIntensity: 0.7 }),
-    Can_Red: new MeshPhysicalMaterial({ color: '#d61c05', roughness: 0.34, metalness: 0.35, clearcoat: 0.5, clearcoatRoughness: 0.2 }),
-    Aluminium: new MeshStandardMaterial({ color: '#c9ccd0', roughness: 0.32, metalness: 0.9 }),
-    Screen_Body: new MeshStandardMaterial({ color: '#0f1012', roughness: 0.42, metalness: 0.2 }),
-    Screen_Display: new MeshBasicMaterial({ color: '#ffffff', toneMapped: false }),
+    Fridge_Glass: glass(),
+    Can_Red: surface(new MeshPhysicalMaterial({ color: '#c81603', roughness: 0.3, metalness: 0.45, clearcoat: 0.6, clearcoatRoughness: 0.15 })),
+    Aluminium: surface(new MeshStandardMaterial({ color: '#c9ccd0', roughness: 0.32, metalness: 0.9 })),
+    Screen_Body: surface(new MeshStandardMaterial({ color: '#121316', roughness: 0.4, metalness: 0.2, transparent: true })),
+    Screen_Display: new MeshBasicMaterial({ color: '#ffffff', toneMapped: false, transparent: true }),
     Slot: new MeshBasicMaterial({ color: '#050506' }),
   } satisfies Record<string, Material>;
-  return all;
 }
-export type Materials = ReturnType<typeof makeMaterials>;

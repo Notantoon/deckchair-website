@@ -1,7 +1,7 @@
 import {
   BoxGeometry, CanvasTexture, Color, DirectionalLight, Euler, HemisphereLight, MathUtils, Mesh,
   MeshBasicMaterial, NeutralToneMapping, NoToneMapping, PCFShadowMap, PerspectiveCamera, PlaneGeometry, PMREMGenerator, PointLight, Quaternion,
-  Raycaster, Scene, ShadowMaterial, Vector3, WebGLRenderer, BackSide, Group, type Object3D,
+  Raycaster, Scene, ShadowMaterial, Vector3, WebGLRenderer, BackSide, Group, InstancedMesh, type Object3D,
 } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import type { Config } from '../config';
@@ -13,6 +13,7 @@ import { Mist } from './mist';
 import { Remote, REMOTE_HEIGHT } from './remote';
 import { Shutter } from './shutter';
 import { makeSky, skyAt } from './sky';
+import { air } from './surface';
 
 const FOV = 28;
 const rad = MathUtils.degToRad;
@@ -55,6 +56,29 @@ function contactShadow() {
   return m;
 }
 
+/** Replaces repeated parts, such as the cans, by one draw call per shape. */
+function instance(parent: Object3D, parts: Object3D[], shadows: boolean) {
+  const kinds = new Map<string, Mesh[]>();
+  for (const part of parts) {
+    part.updateMatrixWorld(true);
+    part.traverse((o) => {
+      const m = o as Mesh;
+      if (!m.isMesh) return;
+      const key = m.geometry.uuid + (m.material as { uuid: string }).uuid;
+      kinds.set(key, [...(kinds.get(key) ?? []), m]);
+    });
+  }
+  const home = parent.matrixWorld.clone().invert();
+  for (const meshes of kinds.values()) {
+    const all = new InstancedMesh(meshes[0].geometry, meshes[0].material, meshes.length);
+    meshes.forEach((m, i) => all.setMatrixAt(i, m.matrixWorld.clone().premultiply(home)));
+    all.castShadow = shadows;
+    all.receiveShadow = true;
+    parent.add(all);
+  }
+  parts.forEach((part) => part.removeFromParent());
+}
+
 export interface Frame {
   pose: Pose;
   config: Config;
@@ -93,7 +117,15 @@ export class Stage {
   private w = 1;
   private h = 1;
   private slow = 0;
+  private fast = 0;
+  private retries = 2;
   private dpr = 1;
+  private resized = false;
+  private shadowKey = '';
+  /** 0 to 1 while the chair makes its entrance; later moves run at full speed. */
+  entrance = 1;
+  /** Counts up when the picture has to be drawn again although nothing was asked for. */
+  version = 0;
   private time = 0;
   private held = new Vector3();
   private heldQ = new Quaternion();
@@ -108,10 +140,15 @@ export class Stage {
     r.shadowMap.enabled = true;
     r.shadowMap.type = PCFShadowMap;
 
-    const tone = r.toneMapping;
-    r.toneMapping = NoToneMapping;
-    this.scene.environment = studio(r);
-    r.toneMapping = tone;
+    // Shadows are only redrawn when something that casts one has moved.
+    r.shadowMap.autoUpdate = false;
+    this.lightStudio();
+    // Three restores its own resources, but not what was rendered once at the start.
+    canvas.addEventListener('webglcontextrestored', () => {
+      this.lightStudio();
+      this.shadowKey = '';
+      this.version++;
+    });
 
     const { sun } = this;
     sun.castShadow = true;
@@ -128,8 +165,16 @@ export class Stage {
     sun.target.position.set(0, 0.5, 0);
   }
 
-  async load(url: string) {
-    const gltf = await new GLTFLoader().loadAsync(url);
+  private lightStudio() {
+    const r = this.renderer;
+    const tone = r.toneMapping;
+    r.toneMapping = NoToneMapping;
+    this.scene.environment = studio(r);
+    r.toneMapping = tone;
+  }
+
+  async load(url: string, onProgress: (bytes: number) => void) {
+    const gltf = await new GLTFLoader().loadAsync(url, (e) => onProgress(e.loaded));
     const root = gltf.scene;
     const mats = makeMaterials();
     mats.Screen_Display.map = filmStill();
@@ -144,6 +189,7 @@ export class Stage {
       mesh.castShadow = !glow;
       mesh.receiveShadow = !glow;
     });
+    (this.node.Fridge_Cover as Mesh).material = mats.Cover;
     const { node } = this;
     this.scene.add(root);
 
@@ -156,6 +202,9 @@ export class Stage {
     this.scene.add(this.shutter.group);
 
     const nozzles = [1, 2, 3, 4, 5, 6].map((i) => node[`Nozzle_${i}`].getWorldPosition(new Vector3()));
+    const children = (parent: Object3D, name: RegExp) => parent.children.filter((o) => name.test(o.name));
+    instance(node.Mist, children(node.Mist, /^Nozzle_\d+$/), true);
+    instance(node.Fridge, children(node.Fridge, /^Can_\d+$/), false);
     this.mist = new Mist(nozzles);
     this.scene.add(this.mist.points);
 
@@ -181,28 +230,55 @@ export class Stage {
     const hit = ray.intersectObject(node.Cushion_Seat)[0];
     if (hit) this.rest.p.y = hit.point.y + 0.019;
     this.resize();
+    this.applySize();
+
+    // Build every shader now, while the page is still loading, instead of halfway down.
+    const ready = this.renderer.compileAsync(this.scene, this.camera);
+    await Promise.race([ready, new Promise((done) => setTimeout(done, 4000))]);
+  }
+
+  /** Starts from a step back with the canopy rolled away, and settles into the first pose. */
+  enter() {
+    this.entrance = 0;
+    this.now.dist *= 1.14;
+    this.now.az -= 20;
+    this.now.shutter = 0;
   }
 
   resize() {
-    this.w = this.canvas.clientWidth;
-    this.h = this.canvas.clientHeight;
-    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
-    this.renderer.setPixelRatio(this.dpr);
-    this.renderer.setSize(this.w, this.h, false);
+    this.w = this.canvas.clientWidth || 1;
+    this.h = this.canvas.clientHeight || 1;
+    this.dpr = this.fullDpr;
+    this.resized = true;
+  }
+
+  private get fullDpr() {
+    return Math.min(window.devicePixelRatio || 1, 2);
+  }
+
+  /** Resizing wipes the canvas, so it waits until a frame is about to be drawn. */
+  private applySize() {
+    if (!this.resized) return;
+    this.resized = false;
+    this.renderer.setDrawingBufferSize(this.w, this.h, this.dpr);
   }
 
   get narrow() {
     return this.w / this.h < 0.95;
   }
 
-  /** Drop the resolution a step if the device cannot keep up. */
+  /** Drops the resolution a step when the device cannot keep up, and carefully tries again later. */
   private adapt(dt: number) {
     this.slow = dt > 1 / 32 ? this.slow + 1 : Math.max(0, this.slow - 2);
-    if (this.slow > 50 && this.dpr > 0.9) {
-      this.dpr = Math.max(0.85, this.dpr * 0.8);
-      this.renderer.setPixelRatio(this.dpr);
-      this.slow = 0;
-    }
+    this.fast = dt < 1 / 50 ? this.fast + 1 : 0;
+    const full = this.fullDpr;
+    if (this.slow > 45 && this.dpr > 0.9) this.dpr = Math.max(0.85, this.dpr * 0.8);
+    else if (this.fast > 300 && this.dpr < full && this.retries > 0) {
+      this.retries--;
+      this.dpr = Math.min(full, this.dpr * 1.25);
+    } else return;
+    this.slow = this.fast = 0;
+    this.resized = true;
   }
 
   get size() {
@@ -212,12 +288,15 @@ export class Stage {
   /** Draws one frame. Returns true once nothing is moving any more. */
   render(frame: Frame, dt: number, instant: boolean): boolean {
     this.adapt(dt);
+    this.applySize();
     const step = Math.min(dt, 0.05);
+    this.entrance = Math.min(1, this.entrance + step / 2.4);
+    const pace = lerp(0.2, 1, this.entrance ** 2);
     this.time += instant ? 0 : step;
     const { now, node, fitted } = this;
     const { pose, config } = frame;
     for (const k of Object.keys(pose) as (keyof Pose)[])
-      now[k] = instant || now[k] === undefined ? pose[k] : damp(now[k], pose[k], k === 'shutter' || k === 'heat' || k === 'door' ? 5 : 7, step);
+      now[k] = instant || now[k] === undefined ? pose[k] : damp(now[k], pose[k], (k === 'shutter' || k === 'heat' || k === 'door' ? 5 : 7) * pace, step);
 
     const want = {
       mist: +config.mist, fridge: +config.fridge, remote: +config.remote, shutter: +config.shutter, heat: +config.heat,
@@ -228,8 +307,7 @@ export class Stage {
 
     // --- light
     const sky = skyAt(now.hour, this.sky);
-    const az = rad(sky.sunAz), el = rad(sky.sunEl);
-    this.sun.position.set(Math.cos(az) * Math.cos(el), Math.sin(el), Math.sin(az) * Math.cos(el)).multiplyScalar(6);
+    this.sun.position.copy(sky.sunDir).multiplyScalar(6);
     this.sun.position.y += 0.5;
     this.sun.color.copy(sky.sunColor);
     this.sun.intensity = sky.sunPower;
@@ -237,36 +315,39 @@ export class Stage {
     this.fill.groundColor.copy(sky.fillGround);
     this.fill.intensity = sky.fillPower;
     this.rim.intensity = sky.rim;
-    this.scene.environmentIntensity = sky.env;
+    this.scene.environmentIntensity = sky.env * lerp(1, 2, sky.night);
+    air.uUp.value.copy(sky.up);
+    air.uSide.value.copy(sky.side);
+    air.uDown.value.copy(sky.down);
+    air.uSun.value.copy(sky.sunColor).multiplyScalar(0.7);
+    air.uSunDir.value.copy(sky.sunDir);
+    air.uRoof.value = now.shutter * fitted.shutter;
     this.ground.opacity = sky.shadow;
     (this.contact.material as MeshBasicMaterial).opacity = 0.4 + sky.night * 0.25;
 
     // --- parts
     this.shutter.set(now.shutter * fitted.shutter);
     node.Shutter_Slot.visible = fitted.shutter > 0.02;
-    node.Mist.visible = fitted.mist > 0.02;
-    node.Mist.scale.setScalar(1);
-    node.Fridge.visible = fitted.fridge > 0.5;
-    node.Fridge_Cover.visible = !node.Fridge.visible;
-    // Fitting the fridge swings the door once, to show what is inside.
-    const flourish = fitted.fridge < 0.995 ? Math.sin(clamp((fitted.fridge - 0.5) * 2) * Math.PI) * 0.5 : 0;
+    // The nozzles push out through the beams.
+    node.Mist.visible = fitted.mist > 0.01;
+    node.Mist.position.y = (1 - fitted.mist) * 0.13;
+    // The cover lifts off the opening and fades, with the fridge already behind it.
+    const lift = fitted.fridge;
+    const cover = node.Fridge_Cover as Mesh;
+    cover.position.z = lift * lift * 0.9;
+    (cover.material as MeshBasicMaterial).opacity = 1 - ramp(0.2, 0.85, lift);
+    cover.visible = lift < 0.85;
+    node.Fridge.visible = lift > 0.21;
+    // Fitting it swings the door once, to show what is inside.
+    const flourish = want.fridge && lift < 0.9995 ? Math.sin(ramp(0.8, 0.9995, lift) * Math.PI) * 0.4 : 0;
     node.Fridge_Door.rotation.y = rad(104) * Math.max(now.door, flourish);
-    this.fridgeLight.intensity = node.Fridge.visible ? lerp(0.16, 0.42, Math.max(now.door, sky.night)) : 0;
+    this.fridgeLight.intensity = node.Fridge.visible ? lerp(0.11, 0.24, Math.max(now.door, sky.night)) : 0;
     this.mountPivot.visible = fitted.arm > 0.01;
     this.mountPivot.scale.y = Math.max(0.001, fitted.arm);
     const shown = fitted.screen;
     node.Screen.visible = shown > 0.01;
     node.Screen.position.copy(this.screenHome).addScaledVector(this.screenAxis, (1 - shown) * 0.55);
-    node.Screen.scale.setScalar(1);
-    for (const n of ['Screen_Body', 'Screen_Display']) {
-      const m = (node[n] as Mesh).material as MeshBasicMaterial;
-      const see = shown < 0.99;
-      if (m.transparent !== see) {
-        m.transparent = see;
-        m.needsUpdate = true;
-      }
-      m.opacity = ramp(0.05, 0.8, shown);
-    }
+    for (const n of ['Screen_Body', 'Screen_Display']) ((node[n] as Mesh).material as MeshBasicMaterial).opacity = ramp(0.05, 0.8, shown);
     const lit = ramp(0.75, 1, shown);
     ((node.Screen_Display as Mesh).material as MeshBasicMaterial).color.setScalar(lerp(0.02, lerp(0.9, 1, sky.night), lit));
     this.screenLight.intensity = lit * sky.night * 0.5;
@@ -301,7 +382,7 @@ export class Stage {
       this.heldQ.copy(cam.quaternion).multiply(this.tmp.setFromEuler(new Euler(-0.1, narrow ? -0.12 : -0.24, narrow ? 0 : -0.035)));
       const t = ramp(0, 1, now.held);
       g.position.lerpVectors(this.rest.p, this.held, t);
-      g.position.y += Math.sin(t * Math.PI) * 0.15;
+      g.position.y += Math.sin(t * Math.PI) * 0.15 + (1 - fitted.remote) * 0.14;
       g.quaternion.slerpQuaternions(this.rest.q, this.heldQ, t);
       g.scale.setScalar(fitted.remote);
       this.remote.update(step);
@@ -310,6 +391,12 @@ export class Stage {
     const px = (this.h * this.dpr) / (2 * Math.tan(rad(FOV / 2)));
     this.mist.update(this.time, now.mist * fitted.mist, px, 1 - sky.night * 0.55);
 
+    const casters = [...this.sun.position, now.shutter * fitted.shutter, node.Fridge_Door.rotation.y, lift, fitted.arm, shown, fitted.mist, ...(g.visible ? g.position : [])];
+    const key = casters.map((v) => v.toFixed(4)).join();
+    if (key !== this.shadowKey) {
+      this.shadowKey = key;
+      this.renderer.shadowMap.needsUpdate = true;
+    }
     this.renderer.render(this.scene, cam);
 
     if (this.mist.points.visible && !instant) return false;

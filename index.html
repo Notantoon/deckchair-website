@@ -8,7 +8,11 @@
     <meta name="theme-color" content="#bcd0d8" />
     <meta property="og:title" content="Méridienne" />
     <meta property="og:description" content="A sun lounger that makes its own weather." />
-    <meta property="og:image" content="./poster.jpg" />
+    <meta property="og:type" content="website" />
+    <!-- Link previews need full addresses here; change both if the site moves. -->
+    <meta property="og:url" content="https://notantoon.github.io/deckchair-website/" />
+    <meta property="og:image" content="https://notantoon.github.io/deckchair-website/poster.jpg" />
+    <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
     <link rel="preload" href="./models/deckchair-web.glb" as="fetch" crossorigin="anonymous" />
   </head>
@@ -16,6 +20,8 @@
     <a class="skip" href="#configure">Skip to the configurator</a>
     <div id="sky" aria-hidden="true"></div>
     <canvas id="stage" aria-hidden="true"></canvas>
+
+    <p id="loader" role="status">Setting up the chair</p>
 
     <header class="nav">
       <a class="nav-brand" href="#top">Méridienne</a>
@@ -132,7 +138,7 @@
           </div>
           <div class="options" id="options"></div>
           <div class="summary">
-            <p class="total"><span>Total</span> <output id="total"></output></p>
+            <p class="total"><span>Total</span> <output class="sr-only" id="total"></output><span class="sum" id="sum" aria-hidden="true"></span></p>
             <button class="button" type="submit" id="add">Add to cart</button>
             <p class="note" id="note" role="status">This is a demo, so nothing is charged or sent.</p>
           </div>
@@ -142,7 +148,7 @@
       <section class="specs" id="specs" data-ink="dark">
         <h2>The measurements</h2>
         <figure>
-          <svg class="drawing" viewBox="-26 -12 256 176" role="img" aria-label="Side elevation: 205 cm long, 138 cm high, cushion top at 48 cm.">
+          <svg class="drawing" viewBox="-28 -12 266 176" role="img" aria-label="Side elevation: 205 cm long, 138 cm high, cushion top at 48 cm.">
             <g transform="matrix(1 0 0 -1 0 138)">
               <path class="solid" d="M0 0H204.6V35.2H0Z" />
               <path class="solid" d="M0 35.2V103.4Q0 108.4 3.8 110.8L37.3 134.6Q40 136.5 43.9 136.6L142.3 137.6 142.4 131.4 43.9 130.4Q42 130.3 40.9 129.4L7.4 105.7Q6.3 104.9 6.3 103.4V35.2Z" />
@@ -181,7 +187,7 @@
       <a href="#top">Back to the morning</a>
     </footer>
 
-    <noscript><style>#stage,#remote,.viewer *,.panel{display:none}[data-ink]{--ink:#1c1e22!important}</style><img class="poster" src="./poster.jpg" alt="The Méridienne lounger" /></noscript>
+    <noscript><style>#stage,#remote,#loader,.viewer *,.panel{display:none}[data-ink]{--ink:#1c1e22!important}</style><img class="poster" src="./poster.jpg" alt="The Méridienne lounger" /></noscript>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

@@ -3,6 +3,7 @@ import {
   PlaneGeometry, Shape, SRGBColorSpace, Vector3, type PerspectiveCamera,
 } from 'three';
 import { live } from '../config';
+import { surface } from './surface';
 
 /** Sizes in millimetres, origin at the centre of the front face. */
 const W = 52, H = 164, D = 17;
@@ -86,15 +87,15 @@ export class Remote {
     inner.scale.setScalar(0.001);
     this.group.add(inner);
 
-    const body = new Mesh(slab(W, H, 12, D, 3.2), new MeshPhysicalMaterial({ color: '#dfe2e1', roughness: 0.42, clearcoat: 0.25, clearcoatRoughness: 0.5 }));
-    const glass = new Mesh(slab(LCD.w + 4, LCD.h + 4, 5, 1.2, 0.4).translate(0, 0, 0.7), new MeshStandardMaterial({ color: '#17191b', roughness: 0.25 }));
+    const body = new Mesh(slab(W, H, 12, D, 3.2), surface(new MeshPhysicalMaterial({ color: '#dfe2e1', roughness: 0.42, clearcoat: 0.25, clearcoatRoughness: 0.5 }), { shade: false }));
+    const glass = new Mesh(slab(LCD.w + 4, LCD.h + 4, 5, 1.2, 0.4).translate(0, 0, 0.7), surface(new MeshStandardMaterial({ color: '#17191b', roughness: 0.25 }), { shade: false }));
     glass.position.set(LCD.x, LCD.y, 0);
     const lcd = new Mesh(new PlaneGeometry(LCD.w, LCD.h), new MeshBasicMaterial({ map: this.lcd.tex, toneMapped: false }));
     lcd.position.set(LCD.x, LCD.y, 0.85);
     inner.add(body, glass, lcd);
 
-    const light = new MeshStandardMaterial({ color: '#eef0ef', roughness: 0.5 });
-    const red = new MeshStandardMaterial({ color: '#d61c05', roughness: 0.42 });
+    const light = surface(new MeshStandardMaterial({ color: '#eef0ef', roughness: 0.5 }), { shade: false });
+    const red = surface(new MeshStandardMaterial({ color: '#d61c05', roughness: 0.42 }), { shade: false });
     for (const [id, b] of Object.entries(BUTTONS) as [RemoteButton, (typeof BUTTONS)[RemoteButton]][]) {
       const key = new Mesh(slab(b.w, b.h, b.r, 3.4, 0.7).translate(0, 0, 1.6), id === 'power' ? red : light);
       key.position.set(b.x, b.y, 0);
