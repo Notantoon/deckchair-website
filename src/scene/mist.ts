@@ -36,7 +36,7 @@ export class Mist {
           float reach = (1.0 - exp(-t * 1.7)) * (haze ? 0.52 : 0.70);
           float ang = seed.w * 6.2831;
           float cone = 0.42 * sqrt(fract(seed.x * 17.3));
-          vec3 dir = normalize(vec3(cos(ang) * cone, -1.0, sin(ang) * cone - sign(position.z) * 0.36));
+          vec3 dir = normalize(vec3(cos(ang) * cone, -1.0, sin(ang) * cone + sign(position.z) * 0.20));
           vec3 p = position + vec3(0.0, -0.035, 0.0) + dir * reach;
           float sway = t * 0.055;
           p += sway * vec3(sin(time * 0.7 + seed.w * 9.0), -0.9 * seed.x, cos(time * 0.55 + seed.y * 9.0));

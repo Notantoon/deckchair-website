@@ -1,5 +1,5 @@
 import './style.css';
-import { config, heatLevel, live, type Config } from './config';
+import { config, heatLevel, live } from './config';
 import { clamp, damp, ramp } from './math';
 import { Stage } from './scene/stage';
 import { at, poseAt, SECTIONS, type Pose } from './story';
@@ -21,7 +21,7 @@ const shows = sections.map((s) => [...s.querySelectorAll<HTMLElement>('.pin')]);
 const links = [...document.querySelectorAll<HTMLAnchorElement>('.nav-links a')];
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
-const EVERYTHING: Config = { shutter: true, mist: true, fridge: true, heat: true, remote: true, mount: 'screen' };
+const EVERYTHING = { shutter: true, sides: true, mist: true, fridge: true, heat: true, remote: true, mount: 'screen' } as const;
 
 // ------------------------------------------------- scroll position to timeline
 
@@ -59,7 +59,7 @@ const remote = setupRemote();
 setupConfigurator({
   onChange(part) {
     // Turn the chair so that the part you just changed is in view.
-    const view = { mount: 84, shutter: 66, fridge: 22, mist: 14, heat: 12, remote: 10 }[part];
+    const view = { mount: 84, shutter: 66, sides: -6, fridge: 22, mist: 14, heat: 12, remote: 34 }[part];
     if (configuring) {
       orbit.toSpin += ((view - orbit.toSpin + 540) % 360) - 180;
       orbit.toTilt = part === 'heat' || part === 'remote' ? -14 : 0;
@@ -122,7 +122,7 @@ function updatePage(u: number) {
     body.dataset.ink = sections[i].dataset.ink;
     body.classList.toggle('at-top', i === 0);
     body.classList.toggle('solid', SECTIONS[i] === 'configure');
-    const here = SECTIONS[i] === 'fridge' ? 'mist' : SECTIONS[i];
+    const here = ({ fridge: 'mist', sides: 'shade' } as Record<string, string>)[SECTIONS[i]] ?? SECTIONS[i];
     links.forEach((a) => (a.hash === `#${here}` ? a.setAttribute('aria-current', 'true') : a.removeAttribute('aria-current')));
   }
   // Copy is gone before the sky changes colour, and back once it has settled.
@@ -215,9 +215,11 @@ async function start() {
       pose.mist = live.mist / 2;
       pose.heat = live.heat ? heatLevel(live.temp) : 0;
       pose.screen = +live.screen;
+      pose.far = +live.sides;
+      pose.near = live.sides ? 0.4 : 0;
     }
     if (configuring) {
-      Object.assign(pose, { shutter: 0.72, mist: 0.6, heat: 0.9, door: 0, screen: 1 });
+      Object.assign(pose, { shutter: 0.72, mist: 0.6, heat: 0.9, door: 0.9, screen: 1, far: 1, near: 0.3, fold: 0, tray: 1, back: 47 });
       if (orbit.night) pose.hour = 22.5;
       if (stage.narrow) {
         // The pinned view is short, so on wider tablets its height sets the distance.
@@ -237,7 +239,7 @@ async function start() {
     orbit.spin = damp(orbit.spin, orbit.toSpin, rate, dt);
     orbit.tilt = damp(orbit.tilt, orbit.toTilt, rate, dt);
 
-    const settled = stage.render({ pose, config: configuring ? config : EVERYTHING, spin: orbit.spin, tilt: orbit.tilt }, dt, first || calm.matches);
+    const settled = stage.render({ pose, config: configuring ? config : { ...config, ...EVERYTHING }, spin: orbit.spin, tilt: orbit.tilt }, dt, first || calm.matches);
     resting = settled && Math.abs(orbit.spin - orbit.toSpin) + Math.abs(orbit.tilt - orbit.toTilt) < 0.01;
     if (stage.sky.css !== css) sky.style.background = css = stage.sky.css;
     showTime(stage.now.hour);

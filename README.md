@@ -32,9 +32,12 @@ All URLs are relative, so the site works under `/<repo>/` as it is.
 
 After re-exporting the original, run `npm run model` (needs Blender on the path).
 The script takes its dimensions from the source file and expects the same object names.
-It splits the arm, screen and fridge into separate parts, adds the glass door, VESA
-plate and mist nozzles, rebuilds the cushions, rounds the hard edges, and turns the
-three canopy panels into one slat and the rail it runs along.
+It keeps the arch of the original and raises it by 15 cm, turns the three canopy panels
+into one slat and the rail it runs along, and adds what makes the chair usable: the
+reclining back, the folding screen arm, the fridge drawer, the teak tray, the mist line,
+and the power, wind and transport fittings. The measurements to change are at the top.
+
+The mesh side screens are drawn in code, in `src/scene/sides.ts`.
 
 The remote is modelled in code, in `src/scene/remote.ts`.
 
@@ -44,6 +47,7 @@ The remote is modelled in code, in `src/scene/remote.ts`.
 | --- | --- |
 | Copy | `index.html` |
 | Add-ons and prices | `src/config.ts` (and "From €2,490" in `index.html`) |
+| Frame and cushion colours | `FRAMES` and `CLOTHS` in `src/config.ts` |
 | Camera moves and timing | `src/story.ts` |
 | Sky and light through the day | `src/scene/sky.ts` |
 | Materials and the heat glow | `src/scene/materials.ts` |

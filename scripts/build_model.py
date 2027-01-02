@@ -9,6 +9,10 @@ Writes  public/models/deckchair-web.glb
 Dimensions are measured from the source file, so a re-export with the same
 object names can go straight through. The output is in metres, with the floor
 at zero, and every optional part is its own node.
+
+The source is the styling model. What makes the chair usable is added here: a
+roof raised for headroom, a reclining back, a folding screen arm, a fridge
+drawer, a side tray, and the power, water and outdoor fittings.
 """
 
 import math
@@ -27,6 +31,14 @@ SCALE = 0.4  # source units to metres: 5.12 units becomes a 2.05 m lounger
 # Object names in the source file.
 BODY, ROOF, SLOPE, BACK = "Cube", "Cube.001", "Cube.002", "Cube.003"
 SEAT, BACKREST, CANS = "Cube.004", "Cube.005", "Cylinder"
+
+# Changes to the source design, in metres. In these, and wherever `at` is used,
+# x runs from head to foot, y is up from the floor, and z points at the drawer side.
+LIFT = 0.15                 # headroom added under the roof
+HINGE_X = -0.26             # where the back folds
+BACK_LENGTH = 0.69          # reaches the rear wall when it lies flat
+CUSHION_HALF = 0.402        # leaves a rim on the base for the screens and buttons
+SEAT_END = 1.004
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.gltf(filepath=str(SRC))
@@ -63,6 +75,10 @@ MAT = {
     "screen": material("Screen_Body", (0.006, 0.006, 0.007), 0.4),
     "display": material("Screen_Display", (0.0, 0.0, 0.0), 0.2),
     "slot": material("Slot", (0.001, 0.001, 0.001), 1.0),
+    "front": material("Drawer_Front", (0.0091, 0.0103, 0.0130), 0.55),
+    "teak": material("Teak", (0.36, 0.17, 0.065), 0.6),
+    "rubber": material("Rubber", (0.012, 0.012, 0.013), 0.8),
+    "red": material("Button_Red", (0.67, 0.012, 0.0), 0.4),
 }
 
 
@@ -105,6 +121,7 @@ def bevel(ob, width, segments=2, angle=30):
     modify(ob, "BEVEL", width=width, segments=segments, limit_method="ANGLE",
            angle_limit=math.radians(angle), use_clamp_overlap=True)
     modify(ob, "WEIGHTED_NORMAL", weight=100, keep_sharp=False)
+    return ob
 
 
 def add_box(bm, lo, hi, mat=0, matrix=None):
@@ -140,6 +157,32 @@ def shade(bm, verts, value):
     layer = bm.verts.layers.float_color["Shade"]
     for v in verts:
         v[layer] = (value, value, value, 1)
+
+
+def at(x, y, z):
+    """Metres, as the site sees them, to source units."""
+    return Vector((x / SCALE, -z / SCALE, y / SCALE + FLOOR))
+
+
+def box(bm, lo, hi, mat=0):
+    """A box between two corners given in metres."""
+    a, b = at(*lo), at(*hi)
+    return add_box(bm, [min(a[i], b[i]) for i in range(3)], [max(a[i], b[i]) for i in range(3)], mat)
+
+
+def rod(bm, a, b, r, segments=16, mat=0, r2=None):
+    return add_cylinder(bm, at(*a), at(*b), r / SCALE, None if r2 is None else r2 / SCALE, segments, mat)
+
+
+def pivot(name, where, parent=None):
+    """An empty to turn or slide parts around; build them in place, then `hang` them on it."""
+    return empty(name, at(*where) - (parent.location if parent and parent is not root else Vector()), parent or root)
+
+
+def hang(ob, *chain):
+    ob.parent = chain[0]
+    ob.location = ob.location - sum((e.location for e in chain), Vector())
+    return ob
 
 
 def world_bmesh(name):
@@ -181,51 +224,51 @@ hang_pts = [v.co.copy() for v in {v for f in hanging for v in f.verts}]
 bmesh.ops.delete(body, geom=hanging, context="FACES")
 bmesh.ops.holes_fill(body, edges=[e for e in body.edges if e.is_boundary and e.verts[0].co.z > 2], sides=8)
 
-post_pts = [p for p in hang_pts if p.x > body_hi.x * 0.342 and abs(p.y) < 0.2]
+raised = Vector((0, 0, LIFT / SCALE))
+post_pts = [p + raised for p in hang_pts if p.x > body_hi.x * 0.342 and abs(p.y) < 0.2]
 post_lo, post_hi = bounds(post_pts)
-panel_pts = [p for p in hang_pts if abs(p.y) > 0.5 and p.z < 2.7]
+panel_pts = [p + raised for p in hang_pts if abs(p.y) > 0.5 and p.z < 2.7]
 panel_lo, panel_hi = bounds(panel_pts)
 
-# The fridge trim floats a few millimetres proud with an open back: seat it.
+# Only the arch is kept from the source; the base below it is a plain box.
+SIDE = body_lo.y
+bmesh.ops.bisect_plane(body, geom=body.verts[:] + body.edges[:] + body.faces[:], dist=1e-4,
+                       plane_co=(0, 0, DECK + 0.02), plane_no=(0, 0, 1), clear_inner=True)
+# The fixed backrest panel stands on its own, so it goes as one piece.
+seen, panels = set(), []
 for v in body.verts:
-    if v.co.y < -1.0935:
-        v.co.y = -1.089
-bmesh.ops.remove_doubles(body, verts=body.verts, dist=1e-4)
-
-SIDE = min(v.co.y for v in body.verts)
-body.verts.index_update()
-# Niche = faces recessed behind the side panel, near the foot end.
-niche_faces = [f for f in body.faces
-               if all(1.0 < v.co.x < 2.45 and abs(v.co.z) < 0.4 and v.co.y < -0.3 for v in f.verts)
-               and not all(abs(v.co.y - SIDE) < 1e-3 and (abs(v.co.z) > 0.363) for v in f.verts)]
-niche_faces = [f for f in niche_faces if not (abs(f.normal.y) > 0.9 and abs(f.calc_center_median().y - SIDE) < 1e-3
-                                              and f.calc_area() > 0.2)]
-niche_lo, niche_hi = bounds(v.co for f in niche_faces for v in f.verts)
-shelf_z = sorted({round(v.co.z, 3) for f in niche_faces for v in f.verts if abs(v.co.z) < 0.2})
-
-niche = bmesh.new()
-remap = {}
-for f in niche_faces:
-    for v in f.verts:
-        if v.index not in remap:
-            remap[v.index] = niche.verts.new(v.co)
-    niche.faces.new([remap[v.index] for v in f.verts])
-bmesh.ops.delete(body, geom=niche_faces, context="FACES")
+    if v in seen:
+        continue
+    island, todo = [], [v]
+    seen.add(v)
+    while todo:
+        a = todo.pop()
+        island.append(a)
+        for e in a.link_edges:
+            o = e.other_vert(a)
+            if o not in seen:
+                seen.add(o)
+                todo.append(o)
+    lo, hi = bounds(a.co for a in island)
+    print("[model] arch part", [round(c, 2) for c in (*lo, *hi)], len(island))
+    if hi.z < 2.1:
+        panels += island
+bmesh.ops.delete(body, geom=panels, context="VERTS")
+for v in body.verts:
+    if v.co.z > 2.1:
+        v.co.z += LIFT / SCALE
+    elif v.co.z < DECK + 0.03:
+        v.co.z = DECK - 0.02
 bmesh.ops.recalc_face_normals(body, faces=body.faces)
 bmesh.ops.dissolve_limit(body, angle_limit=math.radians(1), verts=body.verts, edges=body.edges)
-# Corners of the backrest panel, kept so the cushion can be seated on it.
-support_pts = [v.co.copy() for v in body.verts if -2.45 < v.co.x < -1.0 and DECK + 0.05 < v.co.z < 1.9 and v.co.x > -2.38]
-
-
-def support_height(normal):
-    return max(p.dot(normal) for p in support_pts)
-
-
+half_base = 0.4355
+box(body, (-1.0228, 0, -half_base), (1.0228, (DECK - FLOOR) * SCALE, half_base))
 bevel(new_object("Body", body, ["frame"], root), 0.014)
+RIM = (DECK - FLOOR) * SCALE   # height of the base
+BEAM = 1.299 + LIFT            # underside of the roof beams
 
-print("[model] niche", [round(c, 3) for c in (*niche_lo, *niche_hi)], "shelf", shelf_z, "faces", len(niche_faces))
 print("[model] post", [round(c, 3) for c in (*post_lo, *post_hi)])
-print("[model] panel", [round(c, 3) for c in (*panel_lo, *panel_hi)])
+print("[model] panel", [round(c, 3) for c in (*panel_lo, *panel_hi)], "rim", round(RIM, 4))
 
 # ------------------------------------------------------------- monitor mount
 
@@ -245,17 +288,28 @@ side = up.cross(facing)
 tilt = Matrix((side, up, facing)).transposed().to_4x4()
 panel_m = Matrix.Translation(centre) @ tilt
 
-mount = empty("Mount", parent=root)
-bm = bmesh.new()
+# The arm turns on a hinge just under the front beam, so that it folds up against the roof.
 post_lo_x = max(post_lo.x, 0.879)
-add_box(bm, (post_lo_x, post_lo.y, post_lo.z), (post_hi.x, post_hi.y, post_hi.z + 0.012))
+post_mid = (post_lo_x + post_hi.x) / 2
+arm = pivot("Arm", (post_mid * SCALE, BEAM - 0.045, 0))
+mount = empty("Mount", parent=arm)
+bm = bmesh.new()
+wide = 0.021 / SCALE
+add_box(bm, (post_mid - 0.011 / SCALE, -wide, post_lo.z), (post_mid + 0.011 / SCALE, wide, arm.location.z + 0.016 / SCALE))
 plate_back = -thick - 0.03
-bevel(new_object("Mount_Arm", bm, ["frame"], mount), 0.012)
+hang(bevel(new_object("Mount_Arm", bm, ["frame"]), 0.01), mount, arm)
+bm = bmesh.new()
+for s_ in (-1, 1):
+    box(bm, (post_mid * SCALE - 0.016, BEAM - 0.064, s_ * 0.024), (post_mid * SCALE + 0.016, BEAM + 0.004, s_ * 0.033))
+bevel(new_object("Arm_Bracket", bm, ["frame"], root), 0.006)
+bm = bmesh.new()
+rod(bm, (post_mid * SCALE, BEAM - 0.045, -0.037), (post_mid * SCALE, BEAM - 0.045, 0.037), 0.009, 20)
+new_object("Arm_Pin", bm, ["alu"], root, smooth=40)
 
 bm = bmesh.new()
 half = 0.05 / SCALE + 0.012  # 100 x 100 mm VESA pattern on a slightly larger plate
 add_box(bm, (-half, -half, plate_back), (half, half, plate_back + 0.028), matrix=panel_m)
-bevel(new_object("Mount_Plate", bm, ["alu"], mount), 0.008)
+hang(bevel(new_object("Mount_Plate", bm, ["alu"]), 0.008), mount, arm)
 
 bm = bmesh.new()
 joint = panel_m @ Vector((0, 0, plate_back))
@@ -265,7 +319,7 @@ for sx in (-1, 1):
     for sy in (-1, 1):
         p = Vector((sx * hole, sy * hole, plate_back + 0.02))
         add_cylinder(bm, panel_m @ p, panel_m @ (p + Vector((0, 0, 0.012))), 0.012, segments=12)
-new_object("Mount_Joint", bm, ["screen"], mount, smooth=40)
+hang(new_object("Mount_Joint", bm, ["screen"], smooth=40), mount, arm)
 
 
 def rounded_rect(w, h, r, steps=5):
@@ -277,7 +331,7 @@ def rounded_rect(w, h, r, steps=5):
     return pts
 
 
-screen = empty("Screen", parent=root)
+screen = empty("Screen", parent=arm)
 bm = bmesh.new()
 outline = rounded_rect(width / 2, height / 2, 0.03)
 front = [bm.verts.new((x, y, 0)) for x, y in outline]
@@ -289,7 +343,7 @@ for i in range(len(outline)):
     bm.faces.new((front[j], front[i], backv[i], backv[j]))
 bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
 bm.transform(panel_m)
-bevel(new_object("Screen_Body", bm, ["screen"], screen), 0.008)
+hang(bevel(new_object("Screen_Body", bm, ["screen"]), 0.008), screen, arm)
 
 bm = bmesh.new()
 uv = bm.loops.layers.uv.new("UVMap")
@@ -300,71 +354,69 @@ for loop in face.loops:
     x, y, _ = loop.vert.co
     loop[uv].uv = (x / w / 2 + 0.5, y / h / 2 + 0.5)
 bm.transform(panel_m)
-new_object("Screen_Display", bm, ["display"], screen)
+hang(new_object("Screen_Display", bm, ["display"]), screen, arm)
 
 # -------------------------------------------------------------------- fridge
 
+# An insulated drawer beside the thigh, so that a drink is within reach. The body
+# is not cut open: a dark panel behind the front stands in for the cavity.
 fridge = empty("Fridge", parent=root)
-bmesh.ops.recalc_face_normals(niche, faces=niche.faces)
-mid = (niche_lo + niche_hi) / 2
-niche.faces.ensure_lookup_table()
-back_face = max(niche.faces, key=lambda f: f.calc_center_median().y)
-if back_face.normal.y > 0:  # the niche must face its opening
-    bmesh.ops.reverse_faces(niche, faces=niche.faces)
-new_object("Fridge_Liner", niche, ["liner"], fridge)
+FACE = half_base
+DX0, DX1, DY0, DY1 = -0.045, 0.475, 0.092, 0.326
+drawer = pivot("Drawer", ((DX0 + DX1) / 2, 0.2, FACE), fridge)
 
 bm = bmesh.new()
-for z in (niche_hi.z, shelf_z[0]):
-    add_box(bm, (niche_lo.x + 0.06, SIDE + 0.03, z - 0.016), (niche_hi.x - 0.06, SIDE + 0.055, z - 0.002))
-new_object("Fridge_LED", bm, ["led"], fridge)
-
-margin = 0.05
-door_lo = Vector((niche_lo.x - margin, 0, niche_lo.z - margin + 0.01))
-door_hi = Vector((niche_hi.x + margin, 0, niche_hi.z + margin - 0.01))
-# Hinged on the foot side, so it opens away from whoever is reaching in.
-hinge = Vector((door_hi.x, SIDE - 0.004, 0))
-door = empty("Fridge_Door", hinge, fridge)
-dw, depth, bar = door_hi.x - door_lo.x, 0.04, 0.062
-
+box(bm, (DX0, DY0, FACE + 0.002), (DX1, DY1, FACE + 0.021))
+hang(bevel(new_object("Drawer_Front", bm, ["front"]), 0.005), drawer)
 bm = bmesh.new()
-outer = [(-dw, door_lo.z), (0, door_lo.z), (0, door_hi.z), (-dw, door_hi.z)]
-inner = [(-dw + bar, door_lo.z + bar), (-bar, door_lo.z + bar), (-bar, door_hi.z - bar), (-dw + bar, door_hi.z - bar)]
-rings = [[bm.verts.new((x, y, z)) for x, z in ring] for y in (0, -depth) for ring in (outer, inner)]
-for i in range(4):
-    j = (i + 1) % 4
-    o0, i0, o1, i1 = rings
-    for quad in ((o1[i], o1[j], i1[j], i1[i]), (o0[j], o0[i], i0[i], i0[j]),
-                 (o0[i], o0[j], o1[j], o1[i]), (i0[j], i0[i], i1[i], i1[j])):
-        bm.faces.new(quad)
+box(bm, (DX0 + 0.03, DY1 - 0.034, FACE + 0.021), (DX1 - 0.03, DY1 - 0.022, FACE + 0.036))
+hang(bevel(new_object("Drawer_Handle", bm, ["alu"]), 0.004), drawer)
+
+# The insulated box, open at the top: outer walls, inner walls and a lip between them.
+bm = bmesh.new()
+ox0, ox1, oz0, oz1 = DX0 + 0.012, DX1 - 0.012, FACE - 0.196, FACE + 0.004
+ix0, ix1, iz0, iz1 = ox0 + 0.026, ox1 - 0.026, oz0 + 0.026, oz1 - 0.030
+lip, low, sole = 0.204, 0.108, 0.128
+def loop_at(x0, x1, z0, z1, y):
+    return [bm.verts.new(at(*c)) for c in ((x0, y, z0), (x1, y, z0), (x1, y, z1), (x0, y, z1))]
+steps = [loop_at(ox0, ox1, oz0, oz1, low), loop_at(ox0, ox1, oz0, oz1, lip),
+         loop_at(ix0, ix1, iz0, iz1, lip), loop_at(ix0, ix1, iz0, iz1, sole)]
+for a, b in zip(steps, steps[1:]):
+    for i in range(4):
+        bm.faces.new((a[i], a[(i + 1) % 4], b[(i + 1) % 4], b[i]))
+bm.faces.new(steps[0])
+bm.faces.new(steps[-1])
 bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-bevel(new_object("Fridge_Door_Frame", bm, ["frame"], door), 0.008)
+hang(bevel(new_object("Drawer_Box", bm, ["liner"]), 0.006), drawer)
 
 bm = bmesh.new()
-add_box(bm, (-dw + bar, -depth * 0.62, door_lo.z + bar), (-bar, -depth * 0.38, door_hi.z - bar))
-new_object("Fridge_Glass", bm, ["glass"], door)
-
+box(bm, (DX0 + 0.008, DY0 + 0.008, FACE - 0.001), (DX1 - 0.008, DY1 - 0.008, FACE + 0.001))
+new_object("Fridge_Cavity", bm, ["slot"], fridge)
 bm = bmesh.new()
-add_box(bm, (-dw + 0.018, -depth - 0.034, -0.17), (-dw + 0.040, -depth - 0.012, 0.17))
-for z in (-0.13, 0.13):
-    add_box(bm, (-dw + 0.022, -depth - 0.014, z - 0.01), (-dw + 0.036, -depth + 0.002, z + 0.01))
-bevel(new_object("Fridge_Handle", bm, ["alu"], door), 0.005)
+box(bm, (DX0 + 0.04, DY1 - 0.018, FACE), (DX1 - 0.04, DY1 - 0.012, FACE + 0.0018))
+new_object("Fridge_LED", bm, ["led"], fridge)
+empty("Fridge_Light", at((DX0 + DX1) / 2, 0.36, FACE + 0.10), fridge)
 
-empty("Fridge_Light", (mid.x, SIDE + 0.12, mid.z + 0.05), fridge)
-
+# The compressor breathes through a louvred grille further along the base.
 bm = bmesh.new()
-add_box(bm, (door_lo.x, SIDE - 0.018, door_lo.z), (door_hi.x, SIDE - 0.001, door_hi.z))
-bevel(new_object("Fridge_Cover", bm, ["frame"], root), 0.006)
+for i in range(7):
+    y = 0.128 + i * 0.026
+    box(bm, (0.585, y, FACE - 0.001), (0.845, y + 0.011, FACE + 0.0008))
+new_object("Fridge_Vent", bm, ["slot"], fridge)
+bm = bmesh.new()
+for i in range(7):
+    y = 0.128 + i * 0.026
+    box(bm, (0.583, y + 0.011, FACE - 0.001), (0.847, y + 0.0145, FACE + 0.007))
+bevel(new_object("Fridge_Louvres", bm, ["frame"], fridge), 0.0035)
 
 # One modelled can, linked to every position in the source array.
 can_pts = world_points(CANS)
 can_lo, can_hi = bounds(can_pts)
 upper = [p for p in can_pts if p.z > 0]
 up_lo, up_hi = bounds(upper)
-low_lo, low_hi = bounds(p for p in can_pts if p.z < 0)
 radius = (up_hi.z - up_lo.z) / 2
 length = can_hi.y - can_lo.y
 per_row = round((up_hi.x - up_lo.x) / (2 * radius))
-pitch = (up_hi.x - up_lo.x - 2 * radius) / max(per_row - 1, 1)
 
 R, L = radius * 0.97, length
 MM = 0.001 / SCALE
@@ -449,18 +501,28 @@ patch(tab)
 # The rivet that holds it.
 patch([ring(R * w, R * w, high - up * MM, -R * 0.10, light, 12)
        for w, up, light in ((0.085, 0.0, 0.5), (0.075, 0.55, 0.95), (0.045, 0.75, 1.0))] + [point(high - 0.8 * MM, -R * 0.10)])
-can = new_object("Can_01", bm, ["can", "lid"], fridge, smooth=42)
+can = new_object("Can_01", bm, ["can", "lid"], smooth=42)
+
+
+def stand(name, x, y, z, turn, *chain):
+    """A can on its base, lid up, with the top at the given spot."""
+    ob = can if name == "Can_01" else bpy.data.objects.new(name, can.data)
+    if ob is not can:
+        OUTPUT.objects.link(ob)
+    ob.location = at(x, y, z)
+    ob.rotation_euler = (-math.pi / 2, 0, turn)
+    return hang(ob, *chain)
+
+
+CAN = length * SCALE
+gap_x = (ix1 - ix0) / per_row
 n = 0
-for lo, hi in ((up_lo, up_hi), (low_lo, low_hi)):
+for row in range(2):
     for i in range(per_row):
         n += 1
-        ob = can if n == 1 else bpy.data.objects.new(f"Can_{n:02d}", can.data)
-        if n > 1:
-            OUTPUT.objects.link(ob)
-            ob.parent = fridge
-        ob.location = (lo.x + radius + i * pitch, can_lo.y, (lo.z + hi.z) / 2)
-        ob.rotation_euler = (0, [0.3, -0.5, 1.1, -0.2, 0.7, -1.0, 0.1][(i + n) % 7], 0)
-print("[model] cans", n)
+        stand(f"Can_{n:02d}", ix0 + gap_x * (i + 0.5), sole + 0.002 + CAN, iz1 - 0.036 - row * 0.066,
+              [0.3, -0.5, 1.1, -0.2, 0.7, -1.0, 0.1][(i + n) % 7], drawer)
+print("[model] cans", n, "each", round(2 * R * SCALE, 4), "x", round(CAN, 4), "pitch", round(gap_x, 4))
 
 # ------------------------------------------------------------------ cushions
 
@@ -483,7 +545,7 @@ def axis_samples(half, r, creases=(), step=0.2, edge=4):
     return out
 
 
-def cushion(name, half_l, half_w, thickness, channels, matrix):
+def cushion(name, half_l, half_w, thickness, channels, matrix, uv_shift=0.0):
     """A channel-stitched outdoor cushion, replacing one whose creases self-intersect."""
     r, c = min(0.12, thickness * 0.42), thickness / 2
     creases = [-half_l + 2 * half_l * i / channels for i in range(1, channels)]
@@ -533,7 +595,7 @@ def cushion(name, half_l, half_w, thickness, channels, matrix):
                 quad = [rows[i][j], rows[i + 1][j], rows[i + 1][j + 1], rows[i][j + 1]]
                 f = bm.faces.new([q[0] for q in quad])
                 for loop, q in zip(f.loops, quad):
-                    loop[uv].uv = (q[1][0] * SCALE, q[1][1] * SCALE)
+                    loop[uv].uv = (q[1][0] * SCALE + uv_shift, q[1][1] * SCALE)
 
     # UVs are in metres and run continuously over the edges.
     grid(xs, ys, lambda a, b: (a, b, c), lambda a, b: (a, b))
@@ -572,28 +634,160 @@ def cushion(name, half_l, half_w, thickness, channels, matrix):
     return new_object(name, bm, ["fabric"], root, smooth=180)
 
 
-size = seat_hi - seat_lo
-seat_t = size.z * 0.94
-cushion("Cushion_Seat", size.x / 2, size.y / 2, seat_t, 5,
-        Matrix.Translation(((seat_lo.x + seat_hi.x) / 2, 0, seat_lo.z + seat_t / 2)))
+def metres(v):
+    return v / SCALE
 
-src = SOURCE[BACKREST].matrix_world
-local = [v.co for v in SOURCE[BACKREST].data.vertices]
-b_lo, b_hi = bounds(local)
-scale = src.to_scale()
-axes = [src.to_3x3().col[i].normalized() for i in range(3)]
-b_size = [(b_hi[i] - b_lo[i]) * abs(scale[i]) for i in range(3)]
-centre_b = src @ ((b_lo + b_hi) / 2)
-normal = axes[2] if axes[2].z > 0 else -axes[2]
-along = axes[0]
-frame_b = Matrix((along, normal.cross(along), normal)).transposed().to_4x4()
-back_t = b_size[2] * 0.94
-# Rest it on the support panel: the source leaves a visible gap behind it.
-gap = (centre_b - normal * back_t / 2).dot(normal) - support_height(normal)
-cushion("Cushion_Back", b_size[0] / 2, b_size[1] / 2, back_t, 3,
-        Matrix.Translation(centre_b - normal * (gap - 0.004)) @ frame_b)
-print("[model] closed backrest gap of", round(gap * SCALE * 1000, 1), "mm")
-print("[model] backrest angle", round(math.degrees(math.asin(abs(along.z))), 1))
+
+seat_t = (seat_hi.z - seat_lo.z) * 0.94
+cushion("Cushion_Seat", metres(SEAT_END - HINGE_X - 0.004) / 2, metres(CUSHION_HALF), seat_t, 5,
+        Matrix.Translation(at((SEAT_END + HINGE_X + 0.004) / 2, RIM, 0) + Vector((0, 0, seat_t / 2))))
+
+# The back is modelled lying flat behind its hinge; the site turns it up.
+back = pivot("Back", (HINGE_X, RIM + 0.004, 0))
+back["length"] = BACK_LENGTH
+PANEL_T = 0.018
+bm = bmesh.new()
+box(bm, (HINGE_X - BACK_LENGTH + 0.012, RIM + 0.002, -0.372), (HINGE_X - 0.01, RIM + PANEL_T, 0.372))
+hang(bevel(new_object("Back_Panel", bm, ["frame"]), 0.008), back)
+back_t = seat_t - metres(PANEL_T)
+hang(cushion("Cushion_Back", metres(BACK_LENGTH - 0.004) / 2, metres(0.382), back_t, 3,
+             Matrix.Translation(at(HINGE_X - BACK_LENGTH / 2 - 0.002, RIM + PANEL_T, 0) + Vector((0, 0, back_t / 2)))), back)
+# A pillow that slides up to carry the head; its cloth coordinates sit off the heating.
+rest = pivot("Headrest", (HINGE_X - BACK_LENGTH + 0.1, RIM + 0.124, 0), back)
+hang(cushion("Cushion_Head", metres(0.088), metres(0.245), metres(0.066), 1,
+             Matrix.Translation(at(HINGE_X - BACK_LENGTH + 0.1, RIM + 0.124 + 0.027, 0)), uv_shift=5.0), rest, back)
+
+# ------------------------------------------------------------------ side tray
+
+# Folds down from the base beside the elbow: teak slats in a metal rim, with a
+# cup ring, a charging pad and a magnetic dock for the remote.
+TX0, TX1, TY, TZ0, TZ1 = -0.545, -0.095, 0.408, half_base + 0.006, half_base + 0.262
+tray = pivot("Tray", ((TX0 + TX1) / 2, TY - 0.008, half_base + 0.008))
+cup_x, cup_z, cup_r = -0.160, (TZ0 + TZ1) / 2, 0.0365
+bm = bmesh.new()
+rim_w = 0.011
+for lo, hi in (((TX0, TY - 0.018, TZ0), (TX1, TY + 0.003, TZ0 + rim_w)), ((TX0, TY - 0.018, TZ1 - rim_w), (TX1, TY + 0.003, TZ1)),
+               ((TX0, TY - 0.018, TZ0 + rim_w), (TX0 + rim_w, TY + 0.003, TZ1 - rim_w)),
+               ((TX1 - rim_w, TY - 0.018, TZ0 + rim_w), (TX1, TY + 0.003, TZ1 - rim_w)),
+               ((TX0 + 0.004, TY - 0.018, TZ0 + 0.004), (TX1 - 0.004, TY - 0.0135, TZ1 - 0.004))):
+    box(bm, lo, hi)
+hang(bevel(new_object("Tray_Frame", bm, ["frame"]), 0.006), tray)
+bm = bmesh.new()
+planks, gap_z = 6, 0.0035
+step_z = (TZ1 - TZ0 - 2 * rim_w - 0.002) / planks
+for i in range(planks):
+    z0 = TZ0 + rim_w + 0.001 + i * step_z
+    box(bm, (TX0 + rim_w + 0.001, TY - 0.012, z0 + gap_z / 2), (TX1 - rim_w - 0.001, TY, z0 + step_z - gap_z / 2))
+hang(bevel(new_object("Tray_Teak", bm, ["teak"]), 0.0035), tray)
+bm = bmesh.new()
+DOCK = (-0.415, TY, TZ0 + 0.190)
+box(bm, (DOCK[0] - 0.088, TY - 0.002, DOCK[2] - 0.032), (DOCK[0] + 0.088, TY + 0.002, DOCK[2] + 0.032))
+rod(bm, (DOCK[0], TY - 0.002, TZ0 + 0.078), (DOCK[0], TY + 0.002, TZ0 + 0.078), 0.043, 40)
+hang(bevel(new_object("Tray_Pads", bm, ["rubber"]), 0.004), tray)
+bm = bmesh.new()
+ring_pts = [(cup_r, 0.0), (cup_r + 0.006, 0.0), (cup_r + 0.006, 0.006), (cup_r, 0.006)]
+loops = [[bm.verts.new(at(cup_x + r_ * math.cos(2 * math.pi * k / 40), TY + h_, cup_z + r_ * math.sin(2 * math.pi * k / 40)))
+          for k in range(40)] for r_, h_ in ring_pts]
+for a, b in zip(loops, loops[1:] + loops[:1]):
+    for k in range(40):
+        bm.faces.new((a[k], a[(k + 1) % 40], b[(k + 1) % 40], b[k]))
+bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+hang(bevel(new_object("Tray_Ring", bm, ["alu"]), 0.0035), tray)
+items = pivot("Tray_Items", (DOCK[0], TY, TZ0 + 0.078), tray)
+stand("Tray_Can", cup_x, TY + 0.001 + CAN, cup_z, -0.9, items, tray)
+bm = bmesh.new()
+box(bm, (DOCK[0] - 0.074, TY + 0.0025, TZ0 + 0.042), (DOCK[0] + 0.074, TY + 0.0105, TZ0 + 0.114))
+hang(bevel(new_object("Tray_Phone", bm, ["screen"]), 0.006), items, tray)
+hang(empty("Tray_Dock", at(DOCK[0], TY + 0.002, DOCK[2]), tray), tray)
+bm = bmesh.new()
+for x in (TX0 + 0.05, TX1 - 0.05):
+    rod(bm, (x - 0.02, TY - 0.008, half_base + 0.008), (x + 0.02, TY - 0.008, half_base + 0.008), 0.0065)
+    box(bm, (x - 0.018, RIM - 0.05, half_base - 0.001), (x + 0.018, TY - 0.004, half_base + 0.004))
+new_object("Tray_Hinge", bm, ["alu"], root, smooth=40)
+
+# ------------------------------------------------- buttons and outdoor fittings
+
+# Four buttons on the rim, for when the remote is out of reach.
+bm = bmesh.new()
+box(bm, (-0.008, RIM - 0.002, 0.4075), (0.148, RIM + 0.004, 0.4305))
+bevel(new_object("Keypad", bm, ["rubber"], root), 0.005)
+bm = bmesh.new()
+for i in range(4):
+    x = 0.016 + i * 0.036
+    rod(bm, (x, RIM + 0.003, 0.419), (x, RIM + 0.0075, 0.419), 0.0082, 20, mat=int(i == 3))
+new_object("Keypad_Buttons", bm, ["alu", "red"], root, smooth=40)
+
+# Wheels at the head end, a grip at the foot end, and eyes to tie the chair down.
+bm = bmesh.new()
+for s_ in (-1, 1):
+    rod(bm, (-1.002, 0.052, s_ * 0.300), (-1.002, 0.052, s_ * 0.345), 0.05, 32)
+new_object("Wheels", bm, ["rubber"], root, smooth=40)
+bm = bmesh.new()
+for s_ in (-1, 1):
+    rod(bm, (-1.002, 0.052, s_ * 0.298), (-1.002, 0.052, s_ * 0.347), 0.022, 24)
+    for x in (-0.93, 0.93):
+        y, z = 0.045, s_ * (half_base + 0.001)
+        rod(bm, (x, y, z), (x, y, z + s_ * 0.004), 0.017, 24)
+        pts = [(x + 0.011 * math.cos(a), y + 0.011 * math.sin(a), z + s_ * 0.008) for a in [2 * math.pi * k / 10 for k in range(10)]]
+        for a, b in zip(pts, pts[1:] + pts[:1]):
+            rod(bm, a, b, 0.0032, 8)
+new_object("Fittings", bm, ["alu"], root, smooth=50)
+bm = bmesh.new()
+box(bm, (1.0215, 0.262, -0.085), (1.0238, 0.292, 0.085))
+new_object("Grip", bm, ["slot"], root)
+
+# 24 volts come in by cable, from a socket set in the ground well clear of the water.
+bm = bmesh.new()
+way = [Vector(p) for p in ((-1.018, 0.085, -0.20), (-1.055, 0.085, -0.20), (-1.085, 0.060, -0.205), (-1.10, 0.020, -0.215),
+                           (-1.15, 0.005, -0.24), (-1.28, 0.005, -0.32), (-1.40, 0.005, -0.47), (-1.47, 0.005, -0.62), (-1.50, 0.008, -0.70))]
+curve = []
+for i in range(len(way) - 1):
+    p0, p1, p2, p3 = way[max(i - 1, 0)], way[i], way[i + 1], way[min(i + 2, len(way) - 1)]
+    for k in range(5):
+        t = k / 5
+        curve.append(0.5 * (2 * p1 + (p2 - p0) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t + (3 * p1 - p0 - 3 * p2 + p3) * t ** 3))
+curve.append(way[-1])
+tube = []
+for i, p in enumerate(curve):
+    d = (curve[min(i + 1, len(curve) - 1)] - curve[max(i - 1, 0)]).normalized()
+    n1 = d.cross(Vector((0.1, 1, 0.1))).normalized()
+    n2 = d.cross(n1)
+    tube.append([bm.verts.new(at(*(p + (n1 * math.cos(k * math.pi / 4) + n2 * math.sin(k * math.pi / 4)) * 0.0045))) for k in range(8)])
+for a, b in zip(tube, tube[1:]):
+    for k in range(8):
+        bm.faces.new((a[k], a[(k + 1) % 8], b[(k + 1) % 8], b[k]))
+bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+rod(bm, (-1.018, 0.085, -0.20), (-1.036, 0.085, -0.20), 0.012, 16)
+new_object("Power_Cable", bm, ["rubber"], root, smooth=50)
+bm = bmesh.new()
+rod(bm, (-1.52, 0.0, -0.76), (-1.52, 0.012, -0.76), 0.075, 48)
+bevel(new_object("Power_Socket", bm, ["alu"], root), 0.005)
+
+# A cup anemometer on the far rear corner, which tells the shades when to roll up.
+WIND = (-0.50, BEAM + 0.078, -0.412)
+bm = bmesh.new()
+rod(bm, (WIND[0], WIND[1] - 0.012, WIND[2]), (WIND[0], WIND[1] + 0.045, WIND[2]), 0.004, 12)
+rod(bm, (WIND[0], WIND[1] - 0.012, WIND[2]), (WIND[0], WIND[1] + 0.008, WIND[2]), 0.011, 16)
+new_object("Wind_Mast", bm, ["rubber"], root, smooth=40)
+wind = pivot("Wind", (WIND[0], WIND[1] + 0.045, WIND[2]))
+bm = bmesh.new()
+for k in range(3):
+    a = 2 * math.pi * k / 3
+    c_, s_ = math.cos(a), math.sin(a)
+    o = Vector((WIND[0], WIND[1] + 0.045, WIND[2]))
+    tip = o + Vector((c_, 0, s_)) * 0.036
+    rod(bm, o, tip, 0.0018, 6)
+    rod(bm, tip - Vector((-s_, 0, c_)) * 0.008, tip + Vector((-s_, 0, c_)) * 0.008, 0.0125, 14, r2=0.004)
+rod(bm, (o.x, o.y - 0.004, o.z), (o.x, o.y + 0.005, o.z), 0.006, 12)
+hang(new_object("Wind_Cups", bm, ["rubber"], smooth=40), wind)
+
+# ---------------------------------------------------------------- side screens
+
+# The cloth is drawn by the site; these are the openings it has to fill.
+sides = empty("Sides", parent=root)
+sides["front"], sides["rear"], sides["top"], sides["hem"] = 0.376, -0.612, BEAM, 0.512
+sides["rim"], sides["z"] = RIM, 0.418
+sides["quarter"] = [-0.957, RIM, -0.612, RIM, -0.612, BEAM + 0.004, -0.957, 1.060 + LIFT]
 
 # ------------------------------------------------------------- roller shutter
 
@@ -634,26 +828,28 @@ def cross(p, q):
     return a + r * t
 
 
-roof, slope, back = segment(ROOF), segment(SLOPE), segment(BACK)
+roof, slope, rear = segment(ROOF), segment(SLOPE), segment(BACK)
 front_pt = max(roof, key=lambda p: p.x)
-path = [Vector((back[0].x, DECK)), cross(back, slope), cross(slope, roof), front_pt]
+up_ = Vector((0, LIFT / SCALE))
+path = [Vector((rear[0].x, DECK)), cross(rear, slope) + up_, cross(slope, roof) + up_, front_pt + up_]
 rail = empty("Rail", parent=root)
 rail["points"] = [c for p in path for c in (p.x * SCALE, (p.y - FLOOR) * SCALE)]
 rail["pitch"] = 2 * half_chord * SCALE
 print("[model] rail", [round(c, 3) for c in rail["points"]], "pitch", round(rail["pitch"], 4))
 
 bm = bmesh.new()
-add_box(bm, (back[0].x - half_thick - 0.012, -0.969, DECK - 0.01), (back[0].x + half_thick + 0.012, 0.969, DECK + 0.0025))
+add_box(bm, (rear[0].x - half_thick - 0.012, -0.969, DECK - 0.01), (rear[0].x + half_thick + 0.012, 0.969, DECK + 0.0025))
 new_object("Shutter_Slot", bm, ["slot"], root)
 
 # -------------------------------------------------------------------- misting
 
 mist = empty("Mist", parent=root)
-beam_y = (0.969 + 1.089) / 2
-beam_z = 2.8435  # underside of the roof beams
+# Along the outer edges of the beams, clear of the screen and of the sitter's face.
+beam_z = at(0, BEAM, 0).z
+outer = 0.4355 / SCALE
 bm = bmesh.new()
 for s in (-1, 1):
-    add_cylinder(bm, (-1.42, s * 0.955, beam_z + 0.03), (0.90, s * 0.955, beam_z + 0.03), 0.011, segments=8)
+    add_cylinder(bm, (-1.42, s * (outer + 0.008), beam_z + 0.05), (0.90, s * (outer + 0.008), beam_z + 0.05), 0.011, segments=8)
 new_object("Mist_Line", bm, ["alu"], mist, smooth=60)
 bm = bmesh.new()
 add_cylinder(bm, (0, 0, 0.012), (0, 0, -0.030), 0.026, segments=16)
@@ -664,8 +860,14 @@ for i, (x, s) in enumerate((x, s) for x in (-1.15, -0.25, 0.65) for s in (-1, 1)
     if i:
         OUTPUT.objects.link(ob)
         ob.parent = mist
-    ob.location = (x, s * beam_y, beam_z)
-    ob.rotation_euler = (-s * math.radians(22), 0, 0)
+    ob.location = (x, s * (outer + 0.014), beam_z + 0.036)
+    ob.rotation_euler = (s * math.radians(28), 0, 0)
+# The tank is filled from the side and drains itself after use.
+bm = bmesh.new()
+rod(bm, (-0.80, 0.262, half_base - 0.001), (-0.80, 0.262, half_base + 0.007), 0.030, 40)
+rod(bm, (-0.80, 0.262, half_base + 0.007), (-0.80, 0.262, half_base + 0.0095), 0.024, 40)
+box(bm, (-0.816, 0.2585, half_base + 0.0095), (-0.784, 0.2655, half_base + 0.016))
+new_object("Water_Cap", bm, ["alu"], mist, smooth=40)
 
 # -------------------------------------------------------------------- export
 

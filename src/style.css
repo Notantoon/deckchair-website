@@ -149,7 +149,7 @@ main .off :is(a, button) { pointer-events: none; }
 .panel-head { display: grid; gap: 0.7rem; }
 .panel-head p { max-width: 40ch; }
 .options { display: grid; }
-.option { display: grid; grid-template-columns: 1fr auto auto; align-items: center; column-gap: 1rem; padding-block: 0.8rem; border-top: 1px solid var(--line); position: relative; cursor: pointer; }
+.option { display: grid; grid-template-columns: 1fr auto auto; align-items: center; column-gap: 1rem; padding-block: 0.62rem; border-top: 1px solid var(--line); position: relative; cursor: pointer; }
 .option:last-child { border-bottom: 1px solid var(--line); }
 .option b { font-weight: 620; display: block; line-height: 1.35; }
 .option small { font-size: 0.9375rem; color: #55595e; line-height: 1.35; display: block; }
@@ -174,6 +174,28 @@ fieldset .segmented label + label span { border-color: #8c9093; }
 .summary .button { font-size: 1.0625rem; padding-block: 1rem; }
 .note { font-size: 0.9375rem; color: #55595e; }
 
+/* Colours to pick from: a ring marks the chosen one. */
+.finishes { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.9rem 1rem; }
+.finish { border: 0; margin: 0; padding: 0; min-width: 0; }
+.finish legend { padding: 0 0 0.5rem; }
+.finish legend b { font-weight: 620; }
+.finish legend span { margin-left: 0.35rem; color: #55595e; }
+.aside { margin-top: -0.6rem; font-size: 0.9375rem; color: #55595e; }
+.swatches { display: flex; gap: 0.15rem; margin-left: -0.3rem; }
+.swatches label { position: relative; width: 2.5rem; height: 2.5rem; display: grid; place-items: center; cursor: pointer; }
+.swatches input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.swatches span { width: 1.75rem; height: 1.75rem; border-radius: 50%; background: var(--c); box-shadow: inset 0 0 0 1px rgb(28 30 34 / 0.28); transition: box-shadow 0.2s, scale 0.2s; }
+.swatches label:hover span { scale: 1.08; }
+.swatches input:checked + span { box-shadow: inset 0 0 0 1px rgb(28 30 34 / 0.28), 0 0 0 2.5px var(--paper), 0 0 0 4.5px var(--char); }
+.swatches input:focus-visible + span { outline: 2px solid var(--red); outline-offset: 6px; border-radius: 50%; }
+
+@media (min-aspect-ratio: 95/100) and (min-height: 40rem) {
+  /* The total stays in sight while the options scroll. */
+  .summary { position: sticky; z-index: 1; bottom: 0; margin-inline: -0.5rem; padding: 0.9rem 0.5rem 1.25rem; background: linear-gradient(transparent, var(--paper) 0.9rem); }
+  .panel { padding-bottom: 0.5rem; }
+  .panel :is(input, button) { scroll-margin-bottom: 13rem; }
+}
+
 /* ---- specifications */
 .specs, footer { position: relative; z-index: 5; background: #e4e5e0; pointer-events: auto; }
 .specs { padding: clamp(4rem, 11vw, 8rem) var(--gutter) clamp(3rem, 7vw, 6rem); display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: clamp(2rem, 4vw, 3.5rem) clamp(2rem, 6vw, 6rem); align-items: center; }
@@ -183,6 +205,10 @@ fieldset .segmented label + label span { border-color: #8c9093; }
 .drawing .solid { fill: var(--char); stroke: none; }
 .drawing .soft { fill: #b7bbbb; stroke: none; }
 .drawing .thin { stroke: #c9cdcd; stroke-width: 0.6; }
+.drawing .blind { fill: #a89a86; fill-opacity: 0.35; stroke: none; }
+.drawing .ghost { stroke-width: 0.5; stroke-dasharray: 2 1.6; }
+.drawing .strut { stroke-width: 1.3; }
+.drawing .tray { fill: #a86f3d; stroke: none; }
 .drawing .slats { stroke: #f7f7f3; stroke-width: 2.4; stroke-dasharray: 5 0.44; }
 .drawing .dims path { stroke-width: 0.45; }
 .drawing text { font-size: 7.5px; font-weight: 560; text-anchor: middle; fill: var(--char); font-variant-numeric: tabular-nums; }
@@ -192,6 +218,11 @@ figcaption { margin-top: 0.75rem; font-size: 0.9375rem; color: #4c5054; }
 .specs dl > div:last-child { border-bottom: 1px solid var(--line); }
 .specs dt { font-weight: 600; }
 .specs dd { text-align: right; font-variant-numeric: tabular-nums; }
+.outdoors { grid-column: 1 / -1; display: grid; gap: 1.5rem; padding-top: clamp(1rem, 3vw, 2.5rem); }
+.outdoors h3 { margin: 0; font-size: clamp(1.5rem, 2.4vw, 2.4rem); font-stretch: 118%; font-weight: 620; letter-spacing: -0.03em; line-height: 1.1; }
+.outdoors ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 1.5rem 2rem; }
+.outdoors li { text-wrap: pretty; }
+.outdoors b { display: block; font-weight: 620; padding-bottom: 0.2rem; }
 footer { padding: 1.75rem var(--gutter) 2.25rem; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.75rem 2rem; font-size: 0.9375rem; }
 
 @media (max-width: 60rem), (max-height: 32rem) {
@@ -239,7 +270,14 @@ footer { padding: 1.75rem var(--gutter) 2.25rem; display: flex; flex-wrap: wrap;
   .panel { padding: 1.25rem var(--gutter) 1.5rem; gap: 0.9rem; min-height: 54svh; }
   .panel-head p, .panel .option small { display: none; }
   .option { padding-block: 0.6rem; }
+  .finishes { gap: 0.6rem 0.5rem; }
+  .swatches { gap: 0; }
+  .swatches label { width: 2.3rem; }
+  .aside { display: none; }
   .specs { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 22rem) {
+  .nav-clock { visibility: hidden; width: 0; }
 }
 @media (max-width: 26rem) {
   .nav { gap: 0.8rem; }

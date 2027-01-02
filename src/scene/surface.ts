@@ -1,4 +1,4 @@
-import { Color, ShaderChunk, Vector3, type MeshStandardMaterial, type WebGLProgramParametersWithUniforms } from 'three';
+import { Color, Matrix3, ShaderChunk, Vector3, type MeshStandardMaterial, type WebGLProgramParametersWithUniforms } from 'three';
 
 /**
  * What every lit finish on the chair has in common, on top of three's own shading:
@@ -6,9 +6,9 @@ import { Color, ShaderChunk, Vector3, type MeshStandardMaterial, type WebGLProgr
  * - reflections and ambient light take on the colours of the current sky,
  * - reflections shift across flat panels, as they do near a real light,
  * - corners that light cannot reach go dark: under the backrest, between the
- *   cushions, near the ground and inside the fridge.
+ *   cushions and near the ground.
  *
- * The chair hardly changes shape, so its large volumes stand in for a real
+ * The chair is a few large volumes, so those stand in for a real
  * ambient occlusion pass, at almost no cost.
  */
 export const air = {
@@ -19,11 +19,18 @@ export const air = {
   uSunDir: { value: new Vector3(0, 1, 0) },
   /** How far the canopy is closed. */
   uRoof: { value: 0 },
+  /** The back cushion: its centre, and the turn from the room to its own axes. */
+  uBackAt: { value: new Vector3() },
+  uBackTurn: { value: new Matrix3() },
+  /** Sunlight coming through the side screens. */
+  uThrough: { value: new Color(0, 0, 0) },
 };
 
 const HEAD = /* glsl */ `
   uniform vec3 uUp, uSide, uDown, uSun, uSunDir;
   uniform float uRoof;
+  uniform vec3 uBackAt;
+  uniform mat3 uBackTurn;
   vec3 worldSpot() { return cameraPosition - (vec4(vViewPosition, 0.0) * viewMatrix).xyz; }
   vec3 skyTint(vec3 d) {
     vec3 c = mix(uSide, uUp, smoothstep(0.05, 0.85, d.y));
@@ -38,15 +45,12 @@ const HEAD = /* glsl */ `
     return clamp(0.3 + 0.7 * dot(n, v / (d + 1e-4)), 0.0, 1.0) * near * near;
   }
   float openness(vec3 p, vec3 n) {
-    float o = 1.0 - 0.75 * blocked(p - vec3(0.306, 0.414, 0.0), n, vec3(0.695, 0.040, 0.410), 0.17);
-    const mat3 tilt = mat3(0.6769, 0.7361, 0.0, -0.7361, 0.6769, 0.0, 0.0, 0.0, 1.0);
-    o *= 1.0 - 0.85 * blocked(tilt * (p - vec3(-0.647, 0.699, 0.0)), tilt * n, vec3(0.290, 0.036, 0.385), 0.34);
+    float o = 1.0 - 0.75 * blocked(p - vec3(0.372, 0.414, 0.0), n, vec3(0.622, 0.040, 0.378), 0.17);
+    o *= 1.0 - 0.85 * blocked(uBackTurn * (p - uBackAt), uBackTurn * n, vec3(0.315, 0.032, 0.355), 0.34);
     // The pocket behind the backrest, once the slats have closed it off.
     o *= 1.0 - 0.92 * min(1.0, uRoof * 2.5) * max(n.y, 0.0) * blocked(p - vec3(-1.0, 0.70, 0.0), n, vec3(0.005, 0.35, 0.39), 0.8);
     o *= mix(0.5, 1.0, smoothstep(-0.02, 0.30, p.y));
-    o *= 1.0 - 0.3 * uRoof * max(n.y, 0.0) * smoothstep(1.28, 1.1, p.y);
-    vec3 f = abs(p - vec3(0.7395, 0.176, 0.30)) - vec3(0.2185, 0.150, 0.133);
-    if (max(f.x, max(f.y, f.z)) < 0.0) o *= mix(1.0, 0.32, smoothstep(0.0, 0.14, 0.433 - p.z));
+    o *= 1.0 - 0.3 * uRoof * max(n.y, 0.0) * smoothstep(1.43, 1.25, p.y);
     return o;
   }
 `;

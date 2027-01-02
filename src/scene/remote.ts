@@ -7,7 +7,7 @@ import { surface } from './surface';
 
 /** Sizes in millimetres, origin at the centre of the front face. */
 const W = 52, H = 164, D = 17;
-export type RemoteButton = 'heat' | 'power' | 'screen' | 'shadeUp' | 'shadeDown' | 'warmer' | 'cooler' | 'mist';
+export type RemoteButton = 'heat' | 'power' | 'screen' | 'shadeUp' | 'shadeDown' | 'warmer' | 'cooler' | 'mist' | 'sides';
 const BUTTONS: Record<RemoteButton, { x: number; y: number; w: number; h: number; r: number }> = {
   heat: { x: -15.5, y: 14, w: 13, h: 13, r: 6.5 },
   power: { x: 0, y: 14, w: 13, h: 13, r: 6.5 },
@@ -16,7 +16,8 @@ const BUTTONS: Record<RemoteButton, { x: number; y: number; w: number; h: number
   shadeDown: { x: -11.5, y: -29, w: 20, h: 14, r: 4 },
   warmer: { x: 11.5, y: -13, w: 20, h: 14, r: 4 },
   cooler: { x: 11.5, y: -29, w: 20, h: 14, r: 4 },
-  mist: { x: 0, y: -48, w: 43, h: 12, r: 4 },
+  mist: { x: -11.5, y: -48, w: 20, h: 12, r: 4 },
+  sides: { x: 11.5, y: -48, w: 20, h: 12, r: 4 },
 };
 const LCD = { x: 0, y: 51, w: 41, h: 45 };
 const PX = 14; // texture pixels per millimetre
@@ -55,6 +56,7 @@ export const ICONS: Record<RemoteButton, string> = {
   warmer: 'M-3 0h6M0 -3v6',
   cooler: 'M-3 0h6',
   mist: '',
+  sides: '',
 };
 
 const SEGMENTS: Record<string, string> = { 0: 'abcdef', 1: 'bc', 2: 'abged', 3: 'abgcd', 4: 'fgbc', 5: 'afgcd', 6: 'afgedc', 7: 'abc', 8: 'abcdefg', 9: 'abcdfg', '-': 'g' };
@@ -104,11 +106,11 @@ export class Remote {
       art.g.strokeStyle = art.g.fillStyle = id === 'power' ? '#fff' : '#24272b';
       art.g.lineWidth = 1;
       art.g.lineCap = art.g.lineJoin = 'round';
-      if (id === 'mist') {
+      if (id === 'mist' || id === 'sides') {
         art.g.font = '600 4.6px "Archivo Variable", sans-serif';
         art.g.textAlign = 'center';
         art.g.textBaseline = 'middle';
-        art.g.fillText('Mist', 0, 0.2);
+        art.g.fillText(id === 'mist' ? 'Mist' : 'Sides', 0, 0.2);
       } else art.g.stroke(new Path2D(ICONS[id]));
       const face = new Mesh(new PlaneGeometry(b.w, b.h), new MeshBasicMaterial({ map: art.tex, transparent: true, depthWrite: false }));
       face.position.z = 1.66;
@@ -164,13 +166,16 @@ export class Remote {
       g.fillText(s, x, y);
       g.globalAlpha = 1;
     };
-    text('HEAT', 3, 6, 3.3, live.heat);
-    text('MIST', 15.6, 6, 3.3, live.mist > 0);
-    text('SCREEN', w - 3, 6, 3.3, live.screen, 'right');
+    text('HEAT', 3, 6, 3.1, live.heat);
+    text('MIST', 13.2, 6, 3.1, live.mist > 0);
+    text('SIDES', 22.4, 6, 3.1, live.sides);
+    text('TV', w - 3, 6, 3.1, live.screen, 'right');
     const t = live.heat ? String(live.temp) : '--';
     digit(g, t[0], 7, 9.5, 11, 19);
     digit(g, t[1], 20.4, 9.5, 11, 19);
     text('°C', 33, 13.4, 4.2, live.heat);
+    // The mattress switches itself off.
+    text('2 h', 33, 28, 3.3, live.heat);
     g.globalAlpha = 0.35;
     g.fillRect(3, 31.4, w - 6, 0.25);
     g.globalAlpha = 1;

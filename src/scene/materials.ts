@@ -99,13 +99,16 @@ function fabric() {
   } });
 }
 
-/** Clear glass: see-through where it is dark, solid where it catches a light. */
-function glass() {
-  const m = new MeshPhysicalMaterial({ color: '#0d1214', roughness: 0.03, transparent: true, opacity: 0.08, premultipliedAlpha: true, envMapIntensity: 1.3 });
-  return surface(m, { shade: false, key: 'glass', patch(shader) {
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <opaque_fragment>', 'gl_FragColor = vec4(totalDiffuse * opacity + totalSpecular, clamp(opacity + luminance(totalSpecular) * 0.7, 0.0, 1.0));')
-      .replace('#include <premultiplied_alpha_fragment>', '');
+/** Oiled teak, its grain running along the chair. */
+function teak() {
+  const m = new MeshStandardMaterial({ color: '#a86f3d', roughness: 0.55 });
+  return surface(m, { key: 'teak', patch(shader) {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', /* glsl */ `#include <map_fragment>
+      vec3 grain = worldSpot();
+      float plank = floor((grain.z + grain.y) / 0.0384);
+      float wave = sin(grain.x * 9.0 + plank * 4.1) * 0.9 + sin(grain.x * 23.0 + plank * 9.7) * 0.3;
+      float ring = sin((grain.z + grain.y) * 620.0 + wave * 3.0) * 0.5 + 0.5;
+      diffuseColor.rgb *= (0.80 + 0.12 * fract(plank * 0.37)) + 0.22 * ring;`);
   } });
 }
 
@@ -113,19 +116,21 @@ export function makeMaterials() {
   const painted = { color: '#23262b', roughness: 0.46, metalness: 0.2, clearcoat: 0.35, clearcoatRoughness: 0.38 };
   return {
     Frame: surface(new MeshPhysicalMaterial(painted)),
-    /** The panel that closes the fridge opening; it fades when the fridge goes in. */
-    Cover: surface(new MeshPhysicalMaterial({ ...painted, transparent: true })),
+    /** Fades in when the fridge is added. */
+    Drawer_Front: surface(new MeshPhysicalMaterial({ ...painted, transparent: true })),
     Fabric: fabric(),
 // Vertex colours in the model darken the joints between slats and the recesses of the lids.
     Slat: surface(new MeshStandardMaterial({ color: '#b2b7ba', roughness: 0.5, metalness: 0.15, vertexColors: true }), { overhead: 0.4 }),
     Fridge_Liner: surface(new MeshStandardMaterial({ color: '#aab4b8', roughness: 0.45 })),
     Fridge_LED: new MeshBasicMaterial({ color: '#f4fbff' }),
-    Fridge_Glass: glass(),
     Can_Red: surface(new MeshPhysicalMaterial({ color: '#c81603', roughness: 0.3, metalness: 0.45, clearcoat: 0.6, clearcoatRoughness: 0.15 })),
     Can_Lid: surface(new MeshStandardMaterial({ color: '#d3d6da', roughness: 0.27, metalness: 0.85, vertexColors: true })),
     Aluminium: surface(new MeshStandardMaterial({ color: '#c9ccd0', roughness: 0.32, metalness: 0.9 })),
     Screen_Body: surface(new MeshStandardMaterial({ color: '#121316', roughness: 0.4, metalness: 0.2, transparent: true })),
     Screen_Display: new MeshBasicMaterial({ color: '#ffffff', toneMapped: false, transparent: true }),
+    Teak: teak(),
+    Rubber: surface(new MeshStandardMaterial({ color: '#1d1f22', roughness: 0.7 })),
+    Button_Red: surface(new MeshStandardMaterial({ color: '#d61c05', roughness: 0.4 })),
     Slot: new MeshBasicMaterial({ color: '#050506' }),
   } satisfies Record<string, Material>;
 }

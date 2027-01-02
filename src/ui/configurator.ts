@@ -1,4 +1,4 @@
-import { ADDONS, config, euros, MOUNTS, TOGGLES, total, type Mount, type Toggle } from '../config';
+import { ADDONS, CLOTHS, config, euros, FRAMES, MOUNTS, TOGGLES, total, type Cloth, type Finish, type Frame, type Mount, type Toggle } from '../config';
 import { lerp, ramp } from '../math';
 
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
@@ -25,6 +25,15 @@ const mount = /* html */ `
     </div>
   </fieldset>`;
 
+/** A row of colours, all at no extra cost. */
+const finish = (name: 'frame' | 'cloth', title: string, all: Record<string, Finish>) => /* html */ `
+  <fieldset class="finish">
+    <legend><b>${title}</b> <span id="${name}-name"></span></legend>
+    <div class="swatches">
+      ${Object.entries(all).map(([id, f]) => `<label style="--c: ${f.color}"><input type="radio" name="${name}" value="${id}" aria-label="${f.name}${f.cool ? ', stays cooler in the sun' : ''}" /><span></span></label>`).join('')}
+    </div>
+  </fieldset>`;
+
 export function setupConfigurator(hooks: Hooks) {
   const form = document.querySelector<HTMLFormElement>('#panel')!;
   const sum = document.querySelector<HTMLOutputElement>('#total')!;
@@ -33,10 +42,19 @@ export function setupConfigurator(hooks: Hooks) {
   const note = document.querySelector<HTMLElement>('#note')!;
   const idle = note.textContent!;
 
-  form.querySelector('#options')!.innerHTML = [option('shutter'), option('mist'), option('fridge'), mount, option('heat'), option('remote')].join('');
+  form.querySelector('#options')!.innerHTML = [option('shutter'), option('sides'), option('mist'), option('fridge'), mount, option('heat'), option('remote')].join('');
+  form.querySelector('#finishes')!.innerHTML = finish('frame', 'Frame', FRAMES) + finish('cloth', 'Cushions', CLOTHS);
   const input = (name: string) => form.elements.namedItem(name) as HTMLInputElement;
   for (const id of TOGGLES) input(id).checked = config[id];
   (form.elements.namedItem('mount') as RadioNodeList).value = config.mount;
+
+  const label = () => {
+    for (const [name, f] of [['frame', FRAMES[config.frame]], ['cloth', CLOTHS[config.cloth]]] as const)
+      form.querySelector(`#${name}-name`)!.textContent = f.name;
+  };
+  (form.elements.namedItem('frame') as RadioNodeList).value = config.frame;
+  (form.elements.namedItem('cloth') as RadioNodeList).value = config.cloth;
+  label();
 
   // The price counts to its new value; screen readers get the final one at once.
   let shown = total(config);
@@ -62,11 +80,17 @@ export function setupConfigurator(hooks: Hooks) {
 
   form.addEventListener('change', (e) => {
     const el = e.target as HTMLInputElement;
+    add.textContent = 'Add to cart';
+    note.textContent = idle;
+    if (el.name === 'frame' || el.name === 'cloth') {
+      if (el.name === 'frame') config.frame = el.value as Frame;
+      else config.cloth = el.value as Cloth;
+      label();
+      return;
+    }
     if (el.name === 'mount') config.mount = el.value as Mount;
     else config[el.name as Toggle] = el.checked;
     show();
-    add.textContent = 'Add to cart';
-    note.textContent = idle;
     hooks.onChange(el.name as Toggle | 'mount');
   });
 
@@ -74,7 +98,7 @@ export function setupConfigurator(hooks: Hooks) {
     e.preventDefault();
     const extras = [...TOGGLES.filter((k) => config[k]).map((k) => ADDONS[k].name.toLowerCase()), ...(config.mount === 'none' ? [] : [MOUNTS[config.mount].name])];
     add.textContent = 'Added to cart';
-    note.textContent = `One Méridienne ${extras.length ? `with ${new Intl.ListFormat('en-GB').format(extras)}` : 'with no add-ons'}, ${euros(total(config))}. It is a demo, so that is as far as it goes.`;
+    note.textContent = `One Méridienne in ${FRAMES[config.frame].name.toLowerCase()} and ${CLOTHS[config.cloth].name.toLowerCase()} ${extras.length ? `with ${new Intl.ListFormat('en-GB').format(extras)}` : 'with no add-ons'}, ${euros(total(config))}. It is a demo, so that is as far as it goes.`;
   });
 
   document.querySelectorAll<HTMLInputElement>('input[name="light"]').forEach((el) => el.addEventListener('change', () => hooks.onLight(el.value === 'night')));

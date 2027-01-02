@@ -8,8 +8,8 @@ const ACTIONS: Record<RemoteButton, { label: string; run(): void }> = {
   power: {
     label: 'Everything on or off',
     run() {
-      const on = live.heat || live.screen || live.mist > 0;
-      Object.assign(live, { heat: !on, screen: !on, mist: on ? 0 : 1, shutter: on ? 0 : 0.5 });
+      const on = live.heat || live.screen || live.sides || live.mist > 0;
+      Object.assign(live, { heat: !on, screen: !on, sides: !on, mist: on ? 0 : 1, shutter: on ? 0 : 0.5 });
     },
   },
   screen: { label: 'Screen on or off', run: () => (live.screen = !live.screen) },
@@ -30,6 +30,7 @@ const ACTIONS: Record<RemoteButton, { label: string; run(): void }> = {
     },
   },
   mist: { label: 'Mist: off, low, high', run: () => (live.mist = ((live.mist + 1) % 3) as 0 | 1 | 2) },
+  sides: { label: 'Side screens up or down', run: () => (live.sides = !live.sides) },
 };
 
 /**
@@ -43,7 +44,7 @@ export function setupRemote() {
 
   const describe = () => {
     const canopy = live.shutter === 0 ? 'open' : live.shutter === 1 ? 'closed' : `${Math.round(live.shutter * 100)}% closed`;
-    status.textContent = `Canopy ${canopy}, mist ${['off', 'low', 'high'][live.mist]}, mattress ${live.heat ? `${live.temp} °C` : 'off'}, screen ${live.screen ? 'on' : 'off'}.`;
+    status.textContent = `Canopy ${canopy}, sides ${live.sides ? 'down' : 'up'}, mist ${['off', 'low', 'high'][live.mist]}, mattress ${live.heat ? `${live.temp} °C` : 'off'}, screen ${live.screen ? 'on' : 'off'}.`;
   };
   describe();
 

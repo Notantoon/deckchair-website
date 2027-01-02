@@ -1,10 +1,10 @@
 import {
-  BoxGeometry, CanvasTexture, Color, DirectionalLight, Euler, HemisphereLight, MathUtils, Mesh,
+  BoxGeometry, CanvasTexture, Color, CylinderGeometry, DirectionalLight, Euler, HemisphereLight, MathUtils, Mesh,
   MeshBasicMaterial, NeutralToneMapping, NoToneMapping, PCFShadowMap, PerspectiveCamera, PlaneGeometry, PMREMGenerator, PointLight, Quaternion,
-  Raycaster, Scene, ShadowMaterial, Vector3, WebGLRenderer, BackSide, Group, InstancedMesh, type Object3D,
+  Scene, ShadowMaterial, Vector3, WebGLRenderer, BackSide, InstancedMesh, type MeshStandardMaterial, type Object3D,
 } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import type { Config } from '../config';
+import { CLOTHS, FRAMES, type Config } from '../config';
 import { clamp, damp, lerp, ramp } from '../math';
 import type { Pose } from '../story';
 import { filmStill } from './display';
@@ -12,11 +12,14 @@ import { heat, makeMaterials } from './materials';
 import { Mist } from './mist';
 import { Remote, REMOTE_HEIGHT } from './remote';
 import { Shutter } from './shutter';
+import { Sides, type Opening } from './sides';
 import { makeSky, skyAt } from './sky';
 import { air } from './surface';
 
 const FOV = 28;
 const rad = MathUtils.degToRad;
+/** Motors and dampers: these follow the scroll a little behind the camera. */
+const SLOW = new Set<keyof Pose>(['shutter', 'heat', 'door', 'far', 'near', 'back', 'fold', 'tray']);
 
 /** A plain studio, only ever seen as reflections in the finishes. */
 function studio(renderer: WebGLRenderer) {
@@ -79,6 +82,8 @@ function instance(parent: Object3D, parts: Object3D[], shadows: boolean) {
   parts.forEach((part) => part.removeFromParent());
 }
 
+const far = (a: Color, b: Color) => Math.abs(a.r - b.r) + Math.abs(a.g - b.g) + Math.abs(a.b - b.b);
+
 export interface Frame {
   pose: Pose;
   config: Config;
@@ -108,12 +113,19 @@ export class Stage {
   private shutter!: Shutter;
   private mist!: Mist;
   private node: Record<string, Object3D> = {};
-  private mountPivot = new Group();
+  private sides!: Sides;
+  private mats!: ReturnType<typeof makeMaterials>;
+  private struts: Mesh[] = [];
+  private frameColor = new Color(FRAMES.graphite.paint);
+  private clothColor = new Color(CLOTHS.charcoal.paint);
+  private screenColor = new Color(CLOTHS.charcoal.screen);
   private screenHome = new Vector3();
   private screenAxis = new Vector3();
-  private rest = { p: new Vector3(0.42, 0.5, 0.2), q: new Quaternion().setFromEuler(new Euler(-Math.PI / 2, 0, 0.35)) };
+  /** The remote on its dock: face up, pointing down the chair. */
+  private rest = { p: new Vector3(), q: new Quaternion() };
+  private docked = new Quaternion().setFromEuler(new Euler(-Math.PI / 2, 0, -Math.PI / 2));
   /** 0 to 1 for each optional part, so that toggles animate. */
-  private fitted = { mist: 1, fridge: 1, arm: 1, screen: 1, remote: 1, shutter: 1, heat: 1 };
+  private fitted = { mist: 1, fridge: 1, arm: 1, screen: 1, remote: 1, shutter: 1, heat: 1, sides: 1 };
   private w = 1;
   private h = 1;
   private slow = 0;
@@ -130,6 +142,10 @@ export class Stage {
   private held = new Vector3();
   private heldQ = new Quaternion();
   private tmp = new Quaternion();
+  private spot = new Vector3();
+  private want = new Color();
+  private pillow = 0;
+  private drawerHome = 0;
 
   constructor(private canvas: HTMLCanvasElement) {
     this.renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
@@ -156,7 +172,7 @@ export class Stage {
     sun.shadow.radius = 5;
     sun.shadow.bias = -0.0003;
     sun.shadow.normalBias = 0.012;
-    Object.assign(sun.shadow.camera, { left: -1.9, right: 1.9, top: 1.9, bottom: -1.9, near: 0.5, far: 12 });
+    Object.assign(sun.shadow.camera, { left: -2.1, right: 2.1, top: 2.1, bottom: -2.1, near: 0.5, far: 12 });
     const floor = new Mesh(new PlaneGeometry(30, 30), this.ground);
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
@@ -176,7 +192,7 @@ export class Stage {
   async load(url: string, onProgress: (bytes: number) => void) {
     const gltf = await new GLTFLoader().loadAsync(url, (e) => onProgress(e.loaded));
     const root = gltf.scene;
-    const mats = makeMaterials();
+    const mats = (this.mats = makeMaterials());
     mats.Screen_Display.map = filmStill();
     root.updateMatrixWorld(true);
     root.traverse((o) => {
@@ -185,11 +201,10 @@ export class Stage {
       if (!mesh.isMesh) return;
       const name = (mesh.material as { name: string }).name as keyof typeof mats;
       mesh.material = mats[name] ?? mats.Frame;
-      const glow = name === 'Fridge_LED' || name === 'Screen_Display' || name === 'Fridge_Glass';
+      const glow = name === 'Fridge_LED' || name === 'Screen_Display' || name === 'Slot';
       mesh.castShadow = !glow;
       mesh.receiveShadow = !glow;
     });
-    (this.node.Fridge_Cover as Mesh).material = mats.Cover;
     const { node } = this;
     this.scene.add(root);
 
@@ -201,10 +216,25 @@ export class Stage {
     this.slats = this.shutter.count;
     this.scene.add(this.shutter.group);
 
+    this.sides = new Sides(node.Sides.userData as Opening, mats.Aluminium, mats.Frame);
+    this.scene.add(this.sides.group);
+
+    // Gas struts that carry the back, stretched between two points in every frame.
+    for (const z of [-0.27, 0.27]) {
+      const rod = new Mesh(new CylinderGeometry(0.0075, 0.0075, 1, 14).translate(0, 0.5, 0), mats.Aluminium);
+      const sleeve = new Mesh(new CylinderGeometry(0.0125, 0.0125, 1, 16).translate(0, 0.5, 0), mats.Rubber);
+      for (const m of [rod, sleeve]) {
+        m.position.set(-0.86, 0.36, z);
+        m.castShadow = m.receiveShadow = true;
+      }
+      this.struts.push(rod, sleeve);
+    }
+    this.scene.add(...this.struts);
+
     const nozzles = [1, 2, 3, 4, 5, 6].map((i) => node[`Nozzle_${i}`].getWorldPosition(new Vector3()));
     const children = (parent: Object3D, name: RegExp) => parent.children.filter((o) => name.test(o.name));
     instance(node.Mist, children(node.Mist, /^Nozzle_\d+$/), true);
-    instance(node.Fridge, children(node.Fridge, /^Can_\d+$/), false);
+    instance(node.Drawer, children(node.Drawer, /^Can_\d+$/), true);
     this.mist = new Mist(nozzles);
     this.scene.add(this.mist.points);
 
@@ -215,20 +245,11 @@ export class Stage {
     const normal = new Vector3().fromBufferAttribute(display.geometry.getAttribute('normal'), 0);
     this.screenAxis.copy(normal);
     this.screenHome.copy(node.Screen.position);
+    this.pillow = node.Headrest.position.x;
+    this.drawerHome = node.Drawer.position.z;
     this.screenLight.position.copy(display.localToWorld(centre.clone().addScaledVector(normal, 0.5)));
-    this.warmth.position.set(-0.2, 0.72, 0);
+    this.warmth.position.set(-0.15, 0.78, 0);
 
-    // The arm grows out of the front beam.
-    const beamY = 2.85;
-    this.mountPivot.position.y = beamY;
-    node.Mount.parent!.add(this.mountPivot);
-    this.mountPivot.add(node.Mount);
-    node.Mount.position.y = -beamY;
-
-    // Lay the remote on the seat cushion.
-    const ray = new Raycaster(new Vector3(this.rest.p.x, 2, this.rest.p.z), new Vector3(0, -1, 0));
-    const hit = ray.intersectObject(node.Cushion_Seat)[0];
-    if (hit) this.rest.p.y = hit.point.y + 0.019;
     this.resize();
     this.applySize();
 
@@ -242,7 +263,7 @@ export class Stage {
     this.entrance = 0;
     this.now.dist *= 1.14;
     this.now.az -= 20;
-    this.now.shutter = 0;
+    this.now.shutter = this.now.far = this.now.near = 0;
   }
 
   resize() {
@@ -295,11 +316,12 @@ export class Stage {
     this.time += instant ? 0 : step;
     const { now, node, fitted } = this;
     const { pose, config } = frame;
+    const root = node.Lounger;
     for (const k of Object.keys(pose) as (keyof Pose)[])
-      now[k] = instant || now[k] === undefined ? pose[k] : damp(now[k], pose[k], (k === 'shutter' || k === 'heat' || k === 'door' ? 5 : 7) * pace, step);
+      now[k] = instant || now[k] === undefined ? pose[k] : damp(now[k], pose[k], (SLOW.has(k) ? 5 : 7) * pace, step);
 
     const want = {
-      mist: +config.mist, fridge: +config.fridge, remote: +config.remote, shutter: +config.shutter, heat: +config.heat,
+      mist: +config.mist, fridge: +config.fridge, remote: +config.remote, shutter: +config.shutter, heat: +config.heat, sides: +config.sides,
       arm: +(config.mount !== 'none'), screen: config.mount === 'screen' ? now.screen : 0,
     };
     for (const k of Object.keys(want) as (keyof typeof want)[])
@@ -322,6 +344,7 @@ export class Stage {
     air.uSun.value.copy(sky.sunColor).multiplyScalar(0.7);
     air.uSunDir.value.copy(sky.sunDir);
     air.uRoof.value = now.shutter * fitted.shutter;
+    air.uThrough.value.copy(sky.sunColor).multiplyScalar(sky.sunPower * 0.34);
     this.ground.opacity = sky.shadow;
     (this.contact.material as MeshBasicMaterial).opacity = 0.4 + sky.night * 0.25;
 
@@ -331,26 +354,68 @@ export class Stage {
     // The nozzles push out through the beams.
     node.Mist.visible = fitted.mist > 0.01;
     node.Mist.position.y = (1 - fitted.mist) * 0.13;
-    // The cover lifts off the opening and fades, with the fridge already behind it.
+    this.sides.set(now.far, now.near, fitted.sides);
+    node.Wind.rotation.y = this.time * 2.4;
+
+    // The back turns up from flat, the pillow slides out to meet the head, and the struts follow.
+    const lean = rad(now.back), c = Math.cos(lean), s = Math.sin(lean);
+    node.Back.rotation.z = -lean;
+    node.Headrest.position.x = this.pillow - ramp(18, 45, now.back) * 0.085 / root.scale.x;
+    const hinge = node.Back.getWorldPosition(this.spot);
+    const length = node.Back.userData.length as number;
+    air.uBackTurn.value.set(c, -s, 0, s, c, 0, 0, 0, 1);
+    air.uBackAt.value.set(hinge.x - (length / 2) * c + 0.066 * s, hinge.y + (length / 2) * s + 0.066 * c, 0);
+    this.struts.forEach((m, i) => {
+      const x = hinge.x - 0.47 * c - m.position.x, y = hinge.y + 0.47 * s - m.position.y;
+      m.rotation.z = Math.atan2(y, x) - Math.PI / 2;
+      m.scale.y = Math.hypot(x, y) * (i % 2 ? 0.5 : 1);
+      m.visible = now.back > 6;
+    });
+
+    // Folded, the tray hangs flat against the base; only the remote is held by its magnet.
+    const out = ramp(0, 1, now.tray);
+    node.Tray.rotation.x = (1 - out) * rad(91);
+    const laid = ramp(0.8, 1, now.tray);
+    node.Tray_Items.visible = laid > 0.01;
+    node.Tray_Items.scale.setScalar(Math.max(0.001, laid));
+
+    // The front fades in, then the drawer slides out once to show what is inside.
     const lift = fitted.fridge;
-    const cover = node.Fridge_Cover as Mesh;
-    cover.position.z = lift * lift * 0.9;
-    (cover.material as MeshBasicMaterial).opacity = 1 - ramp(0.2, 0.85, lift);
-    cover.visible = lift < 0.85;
-    node.Fridge.visible = lift > 0.21;
-    // Fitting it swings the door once, to show what is inside.
-    const flourish = want.fridge && lift < 0.9995 ? Math.sin(ramp(0.8, 0.9995, lift) * Math.PI) * 0.4 : 0;
-    node.Fridge_Door.rotation.y = rad(104) * Math.max(now.door, flourish);
-    this.fridgeLight.intensity = node.Fridge.visible ? lerp(0.11, 0.24, Math.max(now.door, sky.night)) : 0;
-    this.mountPivot.visible = fitted.arm > 0.01;
-    this.mountPivot.scale.y = Math.max(0.001, fitted.arm);
+    node.Fridge.visible = lift > 0.01;
+    (this.mats.Drawer_Front as MeshStandardMaterial).opacity = ramp(0, 0.5, lift);
+    const inside = lift > 0.5;
+    node.Drawer.children.forEach((o) => (o.visible = inside || o === node.Drawer_Front));
+    node.Fridge_Cavity.visible = node.Fridge_LED.visible = node.Fridge_Vent.visible = node.Fridge_Louvres.visible = inside;
+    const door = now.door * ramp(0.5, 1, lift);
+    node.Drawer.position.z = this.drawerHome + (door * 0.205) / root.scale.x;
+    this.fridgeLight.intensity = inside ? door * lerp(0.05, 0.2, sky.night) : 0;
+
+    // The arm grows out of its hinge, and folds up under the roof with the screen on top.
+    node.Arm.rotation.z = -rad(78) * ramp(0, 1, now.fold);
+    node.Mount.visible = node.Arm_Bracket.visible = node.Arm_Pin.visible = fitted.arm > 0.01;
+    node.Mount.scale.y = Math.max(0.001, fitted.arm);
     const shown = fitted.screen;
     node.Screen.visible = shown > 0.01;
-    node.Screen.position.copy(this.screenHome).addScaledVector(this.screenAxis, (1 - shown) * 0.55);
+    node.Screen.position.copy(this.screenHome).addScaledVector(this.screenAxis, (1 - shown) * 0.55 * (1 - now.fold));
     for (const n of ['Screen_Body', 'Screen_Display']) ((node[n] as Mesh).material as MeshBasicMaterial).opacity = ramp(0.05, 0.8, shown);
     const lit = ramp(0.75, 1, shown);
     ((node.Screen_Display as Mesh).material as MeshBasicMaterial).color.setScalar(lerp(0.02, lerp(0.9, 1, sky.night), lit));
     this.screenLight.intensity = lit * sky.night * 0.5;
+
+    // --- finishes
+    const ease = instant ? 1 : 1 - Math.exp(-7 * step);
+    this.frameColor.lerp(this.want.set(FRAMES[config.frame].paint), ease);
+    let drift = far(this.frameColor, this.want);
+    this.clothColor.lerp(this.want.set(CLOTHS[config.cloth].paint), ease);
+    drift += far(this.clothColor, this.want);
+    this.screenColor.lerp(this.want.set(CLOTHS[config.cloth].screen), ease);
+    drift += far(this.screenColor, this.want);
+    const { mats } = this;
+    mats.Frame.color.copy(this.frameColor);
+    mats.Drawer_Front.color.copy(this.frameColor);
+    mats.Fabric.color.copy(this.clothColor);
+    mats.Fabric.sheenColor.copy(this.clothColor).lerp(this.want.set('#9fb0c4'), 0.35);
+    this.sides.tint(this.screenColor);
 
     heat.value = now.heat * fitted.heat;
     this.warmth.intensity = heat.value * lerp(0.05, 0.5, sky.night);
@@ -381,6 +446,10 @@ export class Stage {
       this.held.multiplyScalar(depth / this.held.dot(forward)).add(cam.position);
       this.heldQ.copy(cam.quaternion).multiply(this.tmp.setFromEuler(new Euler(-0.1, narrow ? -0.12 : -0.24, narrow ? 0 : -0.035)));
       const t = ramp(0, 1, now.held);
+      node.Tray_Dock.getWorldPosition(this.rest.p);
+      node.Tray_Dock.getWorldQuaternion(this.rest.q);
+      this.rest.p.add(this.spot.set(0, 0.0175, 0).applyQuaternion(this.rest.q));
+      this.rest.q.multiply(this.docked);
       g.position.lerpVectors(this.rest.p, this.held, t);
       g.position.y += Math.sin(t * Math.PI) * 0.15 + (1 - fitted.remote) * 0.14;
       g.quaternion.slerpQuaternions(this.rest.q, this.heldQ, t);
@@ -391,7 +460,7 @@ export class Stage {
     const px = (this.h * this.dpr) / (2 * Math.tan(rad(FOV / 2)));
     this.mist.update(this.time, now.mist * fitted.mist, px, 1 - sky.night * 0.55);
 
-    const casters = [...this.sun.position, now.shutter * fitted.shutter, node.Fridge_Door.rotation.y, lift, fitted.arm, shown, fitted.mist, ...(g.visible ? g.position : [])];
+    const casters = [...this.sun.position, now.shutter * fitted.shutter, now.far, now.near, fitted.sides, now.back, now.fold, now.tray, door, lift, fitted.arm, shown, fitted.mist, ...(g.visible ? g.position : [])];
     const key = casters.map((v) => v.toFixed(4)).join();
     if (key !== this.shadowKey) {
       this.shadowKey = key;
@@ -399,7 +468,7 @@ export class Stage {
     }
     this.renderer.render(this.scene, cam);
 
-    if (this.mist.points.visible && !instant) return false;
+    if ((this.mist.points.visible && !instant) || drift > 1e-4) return false;
     if (g.visible && (this.remote.busy || (now.held > 0.02 && !instant))) return false;
     for (const k of Object.keys(pose) as (keyof Pose)[]) if (Math.abs(now[k] - pose[k]) > 1e-3) return false;
     for (const k of Object.keys(want) as (keyof typeof want)[]) if (Math.abs(fitted[k] - want[k]) > 1e-3) return false;
